@@ -229,3 +229,13 @@ class StoredFilterTests(TestCase):
             json.dumps(expected_json_output),
             StoredFilter(**incomplete_filter_json).to_json(),
         )
+
+    def test_storedfilter_preserves_false_is_new_issue_on_roundtrip(self) -> None:
+        stored = StoredFilter(name="existing_only", is_new_issue=False)
+        self.assertEqual(json.loads(stored.to_json()), {"is_new_issue": False})
+        self.assertEqual(
+            json.loads(stored.to_file()),
+            {"name": "existing_only", "is_new_issue": False},
+        )
+        reloaded = StoredFilter.from_record(stored.to_record())
+        self.assertIs(reloaded.is_new_issue, False)
