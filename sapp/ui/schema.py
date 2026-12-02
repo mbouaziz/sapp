@@ -368,8 +368,8 @@ class Query(graphene.ObjectType):
         # An absolute `path` would discard source_directory entirely
         # (pathlib semantics), and ".." segments or symlinks can escape it:
         # resolve and require the result to stay inside the source directory.
-        full_path = (source_directory / path).resolve()
         try:
+            full_path = (source_directory / path).resolve()
             full_path.relative_to(source_directory)
         except ValueError:
             raise FileNotFoundError("Attempted directory traversal")
