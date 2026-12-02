@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import List
+from typing import Final, List
 
 import graphene  # @manual=fbsource//third-party/pypi/graphene-legacy:graphene-legacy
 from sqlalchemy import select
@@ -16,7 +16,7 @@ from ..models import Issue, IssueInstance, SharedText, SharedTextKind
 
 # Typeahead lists are for autocompletion; cap the rows each resolver reads so
 # one GraphQL query cannot materialize an entire table (CWE-400).
-TYPEAHEAD_LIMIT = 10_000
+TYPEAHEAD_LIMIT: Final[int] = 10_000
 
 
 class Code(graphene.ObjectType):
