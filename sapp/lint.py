@@ -41,7 +41,15 @@ def lint(click_ctx: click.Context, run_id: int, filenames: list[str]) -> None:
 
     paths = [Path(p).resolve() for p in filenames]
     root: Path = Path(ctx.repository).resolve()
-    relative = [str(Path(f).relative_to(root)) for f in paths]
+    relative = []
+    for path in paths:
+        try:
+            relative.append(str(path.relative_to(root)))
+        except ValueError as exc:
+            raise click.BadParameter(
+                f"Path '{path}' is outside repository '{root}'.",
+                param_hint="filenames",
+            ) from exc
 
     with ctx.database.make_session() as session:
         instances = session.execute(
@@ -85,7 +93,7 @@ def lint(click_ctx: click.Context, run_id: int, filenames: list[str]) -> None:
             "message": message,
             "line": location.line_no,
             "col": location.begin_column,
-            "length": location.begin_column + location.end_column + 1,
+            "length": max(1, location.end_column - location.begin_column + 1),
         }
 
     lints = [
