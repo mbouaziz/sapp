@@ -15,7 +15,7 @@ from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from .db import DB
-from .db_support import RecordMixin
+from .db_support import RecordMixin, sqlite_max_batch_size
 from .decorators import log_time
 from .iterutil import split_every
 from .models import (
@@ -226,16 +226,20 @@ class BulkSaver:
                     # because that ignores all sorts of other errors too.
                     .on_duplicate_key_update({"id": cls.id})
                 )
+                session.execute(statement)
             elif dialect == "sqlite":
-                statement = (
-                    sqlite_insert(cls).values(records_to_save).on_conflict_do_nothing()
-                )
+                num_cols = len(records_to_save[0]) if records_to_save else 1
+                sub_batch_size = sqlite_max_batch_size(num_cols, self.BATCH_SIZE)
+                for sub_batch in split_every(sub_batch_size, records_to_save):
+                    statement = (
+                        sqlite_insert(cls).values(sub_batch).on_conflict_do_nothing()
+                    )
+                    session.execute(statement)
             else:
                 raise ValueError(
                     f"Database dialect was {dialect} but only `mysql` or `sqlite` "
                     f"are supported now"
                 )
-            session.execute(statement)
             session.commit()
 
         # After the "INSERT ... ON DUPLICATE KEY UPDATE", all records in the batch
