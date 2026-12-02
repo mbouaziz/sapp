@@ -6,7 +6,7 @@
 
 import sys
 from enum import Enum
-from typing import Dict, List, Optional, Union
+from typing import List
 
 if sys.version_info >= (3, 8):
     from typing import TypedDict
@@ -40,13 +40,13 @@ class SARIFMessageObject(TypedDict):
 
 
 class SARIFArtifactLocationObject(TypedDict, total=False):
-    uri: Optional[str]
+    uri: str
     uriBaseId: str
 
 
-class SARIFPhyicalLocationObject(TypedDict):
+class SARIFPhyicalLocationObject(TypedDict, total=False):
     artifactLocation: SARIFArtifactLocationObject
-    region: Union[SARIFRegionObject, Dict[None, None]]
+    region: SARIFRegionObject
 
 
 class SARIFCodeflowLocationInnerObject(TypedDict, total=False):
