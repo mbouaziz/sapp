@@ -121,7 +121,7 @@ class JSONDiagnostics:
         # The lookup table is a cache file on disk; only open paths that are
         # part of the current analysis output.
         allowed_paths = {
-            os.path.abspath(name) for name in self.analysis_output.file_names()
+            os.path.realpath(name) for name in self.analysis_output.file_names()
         }
 
         entry_locations = {
@@ -131,12 +131,16 @@ class JSONDiagnostics:
         entries: List[Any] = []
         for callable_name, entry_location in entry_locations.items():
             for file_id, offset in entry_location:
-                path = lookup_table.file_index[file_id]
-                if os.path.abspath(path) not in allowed_paths:
-                    logger.warn(f"Skipping {path}: not part of the analysis output")
+                path = lookup_table.file_index.get(file_id)
+                if path is None:
+                    logger.warning(f"Skipping unknown file id {file_id}")
+                    continue
+                real_path = os.path.realpath(path)
+                if real_path not in allowed_paths:
+                    logger.warning(f"Skipping {path}: not part of the analysis output")
                     continue
 
-                errors = parser.get_json_from_file_offset(path, offset)
+                errors = parser.get_json_from_file_offset(real_path, offset)
                 if errors:
                     if pretty_print:
                         entries.append(
