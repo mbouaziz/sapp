@@ -108,8 +108,14 @@ class IssueQueryResultType(graphene.ObjectType):
         return ""
 
     def resolve_similar_issues(self, info: ResolveInfo) -> Set[SimilarIssue]:
+        # Cache all issues for this run on the request context so resolving
+        # similar_issues across N issues executes 1 query instead of N.
+        run_cache = info.context.setdefault("_run_issues_cache", {})
         # pyre-ignore[6]: graphene too dynamic.
-        other_issues = Instance(info.context["session"], DBID(self.run_id)).get()
+        run_key = int(self.run_id)
+        if run_key not in run_cache:
+            run_cache[run_key] = Instance(info.context["session"], DBID(run_key)).get()
+        other_issues = run_cache[run_key]
 
         for other_issue in other_issues:
             if (
@@ -546,10 +552,9 @@ def features(session: Session, issue_id: DBID) -> Set[str]:
 def _get_leaves(
     session: Session, issue_instance_id: DBID, kind: SharedTextKind
 ) -> Set[str]:
-    message_ids = [
-        int(id)
-        for (id,) in session.execute(
-            select(SharedText.id)
+    return set(
+        session.execute(
+            select(SharedText.contents)
             .distinct()
             .join(
                 IssueInstanceSharedTextAssoc,
@@ -558,15 +563,9 @@ def _get_leaves(
             .filter(IssueInstanceSharedTextAssoc.issue_instance_id == issue_instance_id)
             .filter(SharedText.kind == kind)
         )
-    ]
-
-    leaf_lookup = {
-        int(id): contents
-        for id, contents in session.execute(
-            select(SharedText.id, SharedText.contents).filter(SharedText.kind == kind)
-        )
-    }
-    return {leaf_lookup[id] for id in message_ids if id in leaf_lookup}
+        .scalars()
+        .all()
+    )
 
 
 def update_status(session: Session, id: str, status: str) -> None:

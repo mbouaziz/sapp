@@ -282,6 +282,7 @@ def navigate_trace_frames(
     initial_trace_frames: List[TraceFrameQueryResult],
     initial_leaf_kinds: Set[str],
     index: int = 0,
+    run_id: Optional[DBID] = None,
 ) -> List[Tuple[TraceFrameQueryResult, int]]:
     leaf_lookup = LeafLookup.create(session)
 
@@ -298,6 +299,7 @@ def navigate_trace_frames(
             trace_frame,
             leaf_kinds,
             visited_ids,
+            run_id=run_id,
             leaf_lookup=leaf_lookup,
         )
 
