@@ -24,13 +24,14 @@ class Code(graphene.ObjectType):
 
 
 def all_codes(session: Session) -> List[Code]:
-    return (
-        session.execute(
-            select(Issue.code.distinct().label("code")).limit(TYPEAHEAD_LIMIT)
+    return [
+        Code(code=code)
+        for code in session.execute(
+            select(Issue.code).distinct().limit(TYPEAHEAD_LIMIT)
         )
         .scalars()
         .all()
-    )
+    ]
 
 
 class Path(graphene.ObjectType):
@@ -38,12 +39,17 @@ class Path(graphene.ObjectType):
 
 
 def all_paths(session: Session) -> List[Path]:
-    return session.execute(
-        select(IssueInstance, SharedText.contents.label("path"))
-        .join(SharedText, SharedText.id == IssueInstance.filename_id)
-        .group_by(SharedText)
-        .limit(TYPEAHEAD_LIMIT)
-    ).all()
+    return [
+        Path(path=path)
+        for path in session.execute(
+            select(SharedText.contents)
+            .join(IssueInstance, SharedText.id == IssueInstance.filename_id)
+            .distinct()
+            .limit(TYPEAHEAD_LIMIT)
+        )
+        .scalars()
+        .all()
+    ]
 
 
 class SourceName(graphene.ObjectType):
@@ -51,51 +57,71 @@ class SourceName(graphene.ObjectType):
 
 
 def all_source_names(session: Session) -> List[SourceName]:
-    return session.execute(
-        select(IssueInstance, SharedText.contents.label("source_name"))
-        .join(SharedText, SharedText.kind == SharedTextKind.source_detail)
-        .group_by(SharedText)
-        .limit(TYPEAHEAD_LIMIT)
-    ).all()
+    return [
+        SourceName(source_name=name)
+        for name in session.execute(
+            select(SharedText.contents)
+            .where(SharedText.kind == SharedTextKind.source_detail)
+            .distinct()
+            .limit(TYPEAHEAD_LIMIT)
+        )
+        .scalars()
+        .all()
+    ]
 
 
 class SourceKind(graphene.ObjectType):
     source_kind = graphene.String()
 
 
-def all_source_kinds(session: Session) -> List[SourceName]:
-    return session.execute(
-        select(IssueInstance, SharedText.contents.label("source_kind"))
-        .join(SharedText, SharedText.kind == SharedTextKind.source)
-        .group_by(SharedText)
-        .limit(TYPEAHEAD_LIMIT)
-    ).all()
+def all_source_kinds(session: Session) -> List[SourceKind]:
+    return [
+        SourceKind(source_kind=kind)
+        for kind in session.execute(
+            select(SharedText.contents)
+            .where(SharedText.kind == SharedTextKind.source)
+            .distinct()
+            .limit(TYPEAHEAD_LIMIT)
+        )
+        .scalars()
+        .all()
+    ]
 
 
 class SinkName(graphene.ObjectType):
     sink_name = graphene.String()
 
 
-def all_sink_names(session: Session) -> List[SourceName]:
-    return session.execute(
-        select(IssueInstance, SharedText.contents.label("sink_name"))
-        .join(SharedText, SharedText.kind == SharedTextKind.sink_detail)
-        .group_by(SharedText)
-        .limit(TYPEAHEAD_LIMIT)
-    ).all()
+def all_sink_names(session: Session) -> List[SinkName]:
+    return [
+        SinkName(sink_name=name)
+        for name in session.execute(
+            select(SharedText.contents)
+            .where(SharedText.kind == SharedTextKind.sink_detail)
+            .distinct()
+            .limit(TYPEAHEAD_LIMIT)
+        )
+        .scalars()
+        .all()
+    ]
 
 
 class SinkKind(graphene.ObjectType):
     sink_kind = graphene.String()
 
 
-def all_sink_kinds(session: Session) -> List[SourceName]:
-    return session.execute(
-        select(IssueInstance, SharedText.contents.label("sink_kind"))
-        .join(SharedText, SharedText.kind == SharedTextKind.sink)
-        .group_by(SharedText)
-        .limit(TYPEAHEAD_LIMIT)
-    ).all()
+def all_sink_kinds(session: Session) -> List[SinkKind]:
+    return [
+        SinkKind(sink_kind=kind)
+        for kind in session.execute(
+            select(SharedText.contents)
+            .where(SharedText.kind == SharedTextKind.sink)
+            .distinct()
+            .limit(TYPEAHEAD_LIMIT)
+        )
+        .scalars()
+        .all()
+    ]
 
 
 class Status(graphene.ObjectType):
@@ -103,13 +129,14 @@ class Status(graphene.ObjectType):
 
 
 def all_statuses(session: Session) -> List[Status]:
-    return (
-        session.execute(
-            select(Issue.status.distinct().label("status")).limit(TYPEAHEAD_LIMIT)
+    return [
+        Status(status=str(status))
+        for status in session.execute(
+            select(Issue.status).distinct().limit(TYPEAHEAD_LIMIT)
         )
         .scalars()
         .all()
-    )
+    ]
 
 
 class Callable(graphene.ObjectType):
@@ -117,12 +144,17 @@ class Callable(graphene.ObjectType):
 
 
 def all_callables(session: Session) -> List[Callable]:
-    return session.execute(
-        select(IssueInstance, SharedText.contents.label("callable"))
-        .join(SharedText, SharedText.id == IssueInstance.callable_id)
-        .group_by(SharedText)
-        .limit(TYPEAHEAD_LIMIT)
-    ).all()
+    return [
+        Callable(callable=callable_name)
+        for callable_name in session.execute(
+            select(SharedText.contents)
+            .join(IssueInstance, SharedText.id == IssueInstance.callable_id)
+            .distinct()
+            .limit(TYPEAHEAD_LIMIT)
+        )
+        .scalars()
+        .all()
+    ]
 
 
 class Feature(graphene.ObjectType):
@@ -130,8 +162,14 @@ class Feature(graphene.ObjectType):
 
 
 def all_features(session: Session) -> List[Feature]:
-    return session.execute(
-        select(SharedText, SharedText.contents.label("feature"))
-        .filter(SharedText.kind == SharedTextKind.feature)
-        .limit(TYPEAHEAD_LIMIT)
-    ).all()
+    return [
+        Feature(feature=feature)
+        for feature in session.execute(
+            select(SharedText.contents)
+            .where(SharedText.kind == SharedTextKind.feature)
+            .distinct()
+            .limit(TYPEAHEAD_LIMIT)
+        )
+        .scalars()
+        .all()
+    ]
