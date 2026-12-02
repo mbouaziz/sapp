@@ -8,7 +8,6 @@ import dataclasses
 import json
 import os
 from dataclasses import dataclass
-from glob import glob
 from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, IO, Iterable, List, Literal, Optional, Set
 
@@ -167,7 +166,7 @@ class AnalysisOutput:
         self.metadata = metadata
         self.tool = tool
 
-        if filename_specs is [] and file_handle and hasattr(file_handle, "name"):
+        if not self.filename_specs and file_handle and hasattr(file_handle, "name"):
             self.filename_specs = [file_handle.name]
 
     def __str__(self) -> str:
@@ -189,8 +188,8 @@ class AnalysisOutput:
             return cls.from_directory(identifier)
         elif os.path.isfile(identifier):
             return cls.from_file(identifier)
-        elif os.path.isdir(os.path.dirname(identifier)) and "@" in os.path.basename(
-            identifier
+        elif os.path.isdir(os.path.dirname(identifier) or ".") and (
+            "@" in os.path.basename(identifier)
         ):
             return cls.from_file(identifier)
         else:
@@ -215,7 +214,7 @@ class AnalysisOutput:
             if not os.path.isdir(directory):
                 raise AnalysisOutputError(f"`{directory}` is not a directory")
             metadata = {}
-            for file in glob(os.path.join(directory, METADATA_GLOB)):
+            for file in sorted(Path(directory).glob(METADATA_GLOB)):
                 with open(file) as f:
                     metadata.update(json.load(f))
 
@@ -265,7 +264,7 @@ class AnalysisOutput:
     @classmethod
     def from_directory(cls, directory: str) -> "AnalysisOutput":
         metadata = {}
-        for file in glob(os.path.join(directory, METADATA_GLOB)):
+        for file in sorted(Path(directory).glob(METADATA_GLOB)):
             with open(file) as f:
                 metadata.update(json.load(f))
 
@@ -280,9 +279,12 @@ class AnalysisOutput:
             filename_glob = _validate_filename_glob(metadata["filename_glob"])
         else:
             # Legacy
-            filename_specs = [
-                os.path.join(directory, os.path.basename(metadata["filenames"][0]))
-            ]
+            legacy_filenames = metadata.get("filenames")
+            if not legacy_filenames or not isinstance(legacy_filenames, list):
+                raise AnalysisOutputError(
+                    f"Missing 'filename_spec', 'filename_glob', or 'filenames' in {METADATA_GLOB}."
+                )
+            filename_specs = [_remap_bundle_filename(legacy_filenames[0], directory)]
 
         repo_root = metadata.get("repo_root")
         repo_roots = {repo_root if repo_root is not None else metadata["root"]}
@@ -347,21 +349,28 @@ class AnalysisOutput:
         """Generates all file names that are used to generate file_handles."""
         filename_specs = self.filename_specs
         filename_glob = self.filename_glob
+        root = Path(self.directory).resolve() if self.directory else None
         for spec in filename_specs:
+            spec_root = root or Path(os.path.dirname(spec) or ".").resolve()
             if self._is_sharded(spec):
-                yield from ShardedFile(spec).get_filenames()
+                for shard in ShardedFile(spec).get_filenames():
+                    if self.directory or os.path.islink(shard):
+                        _assert_contained(Path(shard), spec_root)
+                    yield shard
             else:
+                if self.directory:
+                    _assert_contained(Path(spec), spec_root)
                 yield spec
 
         if filename_glob is not None:
             directory = self.directory
             assert directory is not None
-            root = Path(directory).resolve()
+            glob_root = Path(directory).resolve()
             # str() cast to convert the returned Path to string for a
             # consistent return type.
             for path in Path(directory).glob(filename_glob):
                 try:
-                    path.resolve().relative_to(root)
+                    path.resolve().relative_to(glob_root)
                 except (ValueError, OSError, RuntimeError):
                     # glob pattern escaped the bundle directory
                     continue
@@ -369,7 +378,7 @@ class AnalysisOutput:
 
     @classmethod
     def _is_sharded(cls, spec: str) -> bool:
-        return "@" in spec
+        return "@" in os.path.basename(spec)
 
     def has_sharded(self) -> bool:
         return any(self._is_sharded(spec) for spec in self.filename_specs)
@@ -400,6 +409,25 @@ def _validate_filename_glob(filename_glob: object) -> str:
     return filename_glob
 
 
+def _assert_contained(path: Path, root: Path) -> None:
+    try:
+        path.resolve().relative_to(root)
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise AnalysisOutputError(
+            f"Path escapes bundle directory {str(root)!r}: {str(path)!r}"
+        ) from exc
+
+
+def _remap_bundle_filename(filename: str, bundle_directory: str) -> str:
+    basename = os.path.basename(filename)
+    if basename in ("", ".", ".."):
+        raise AnalysisOutputError(f"Invalid filename in bundle metadata: {filename!r}")
+    remapped = os.path.join(bundle_directory, basename)
+    if not AnalysisOutput._is_sharded(remapped):
+        _assert_contained(Path(remapped), Path(bundle_directory).resolve())
+    return remapped
+
+
 def _get_remapped_filename(
     metadata_json: Dict[str, Any], key: str, bundle_directory: str
 ) -> List[str]:
@@ -412,8 +440,7 @@ def _get_remapped_filename(
     """
     filename = metadata_json.get(key)
     if filename:
-        filename = os.path.join(bundle_directory, os.path.basename(filename))
-        return [filename]
+        return [_remap_bundle_filename(filename, bundle_directory)]
     else:
         return []
 
