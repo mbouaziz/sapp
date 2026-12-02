@@ -193,6 +193,32 @@ const Paths = (
   );
 };
 
+const MAX_CLIENT_REGEX_LENGTH = 512;
+
+export function matchOptions(
+  allOptions: $ReadOnlyArray<string>,
+  pattern: string,
+): Array<string> {
+  if (!pattern || pattern.length > MAX_CLIENT_REGEX_LENGTH) {
+    return [];
+  }
+  let regex;
+  try {
+    regex = new RegExp(pattern);
+  } catch (_err) {
+    return [];
+  }
+  return allOptions.filter(option => regex.test(option));
+}
+
+export function getExportFilterUrl(name: ?string): ?string {
+  if (!name || name === '.' || name === '..') {
+    return null;
+  }
+  const base = process.env.PUBLIC_URL || '';
+  return `${base}/export_filter/${encodeURIComponent(name)}`;
+}
+
 const MatchesIsField = (
   props: $ReadOnly<{
     allOptions: $ReadOnlyList<string>,
@@ -207,15 +233,23 @@ const MatchesIsField = (
 
   const triggerChange = (operation: string, value: mixed = undefined): void => {
     let values = {};
-    if(value === undefined) {
-      value = (operation === 'is') ? selectValue : inputValue;
+    if (value === undefined) {
+      value = operation === 'is' ? selectValue : inputValue;
     }
+    const normalizedValue =
+      operation === 'matches'
+        ? Array.isArray(value)
+          ? value
+          : value
+            ? [value]
+            : []
+        : value;
     values[props.parameterName] = {
       operation: operation,
-      value: value,
+      value: normalizedValue,
     };
     props.setCurrentFilter({...props.currentFilter, ...values});
-  }
+  };
 
   const selectedOperation =
     props.currentFilter[props.parameterName]?.operation || 'is';
@@ -239,9 +273,7 @@ const MatchesIsField = (
             onChange={event => {
               const value = event.target.value;
               setInputValue(value);
-              const option_values = props.allOptions.filter(option =>
-                  option.match(value),
-              );
+              const option_values = matchOptions(props.allOptions, value);
               setMatchedValues(option_values);
               triggerChange('matches', value);
             }}
@@ -365,7 +397,7 @@ const SinkNames = (
         allOptions={allSinkNames}
         currentFilter={props.currentFilter}
         setCurrentFilter={props.setCurrentFilter}
-        parameterName="sink_namess"
+        parameterName="sink_names"
       />
     </>
   );
@@ -799,22 +831,29 @@ const SaveAndImportFilterModals = (
   const [saveFilter, {error}] = useMutation(saveFilterMutation, {onCompleted});
 
   if (error) {
-    return <Alert type="error">{error.toString()}</Alert>;
+    return <Alert type="error" message={error.toString()} />;
   }
 
   let filterList = [];
   let filterNamesList = [];
 
   const isValidFilter = (filter: FilterDescription): Boolean => {
-    return !(filter.name === undefined ||
-      filter.description === undefined ||
-      Object.keys(filter).length < 3);
+    return Boolean(
+      filter &&
+        typeof filter === 'object' &&
+        filter.name !== undefined &&
+        filter.description !== undefined &&
+        Object.keys(filter).length >= 3,
+    );
   };
 
   const importProps = {
     multiple: true,
     onRemove: filterFile => {
-      filterList.splice(filterList.indexOf(filterFile), 1);
+      const idx = filterList.indexOf(filterFile);
+      if (idx !== -1) {
+        filterList.splice(idx, 1);
+      }
     },
     beforeUpload(filterFile) {
       return new Promise(resolve => {
@@ -824,12 +863,19 @@ const SaveAndImportFilterModals = (
         } else {
           let reader: FileReader = new FileReader();
           reader.onload = (e) => {
-            let filter: FilterDescription = JSON.parse(e.target.result);
+            let filter: FilterDescription;
+            try {
+              filter = JSON.parse(e.target.result);
+            } catch (_err) {
+              message.error(`${filterFile.name} is not valid JSON`);
+              resolve();
+              return;
+            }
             if (!isValidFilter(filter)) {
               message.error(`${filterFile.name} is an invalid filter file`);
             } else {
               filterList.push(filter);
-              filterNamesList.push(`${filter.name}.json`)
+              filterNamesList.push(`${filter.name}.json`);
             }
             resolve();
           };
@@ -876,10 +922,11 @@ const SaveAndImportFilterModals = (
       },
     });
     props.hideSaveModal();
-    let savedFilter = props.currentFilter;
-    savedFilter["name"] = values.name;
-    savedFilter["description"] = values.description;
-    props.setCurrentFilter(savedFilter);
+    props.setCurrentFilter({
+      ...props.currentFilter,
+      name: values.name,
+      description: values.description,
+    });
   };
 
   return (
@@ -922,8 +969,15 @@ const SaveAndImportFilterModals = (
 
 export function loadFilter(): ?FilterDescription {
   const filter = window.sessionStorage.getItem('filter');
-  if (filter !== undefined) {
-    return JSON.parse(filter);
+  if (filter) {
+    try {
+      const parsed = JSON.parse(filter);
+      if (parsed && typeof parsed === 'object') {
+        return parsed;
+      }
+    } catch (_err) {
+      window.sessionStorage.removeItem('filter');
+    }
   }
   return null;
 }
@@ -933,15 +987,11 @@ export function clearFilter(
   setCurrentFilter: any = false,
   currentFilter: FilterDescription = emptyFilter,
 ): void {
-  if(!refetch) {
+  if (!refetch) {
     window.sessionStorage.removeItem('filter');
-  } else  {
+  } else {
     setCurrentFilter(emptyFilter);
-    // workaround for https://github.com/apollographql/react-apollo/issues/3709
-    // implemented in clearAndRefetch function makes us implement this hacky
-    // solution. Otherwise, the app just keeps loading and does nothing.
     refetch(filterToVariables(emptyFilter));
-    refetch(filterToVariables(currentFilter));
   }
 }
 
@@ -969,10 +1019,18 @@ export function filterToVariables(filter: FilterDescription): mixed {
   };
 }
 
-function getRecentFilters(): mixed {
-  let data = JSON.parse(localStorage.getItem("recent_filters"));
-  if(data){
-    return data.recent_filters;
+function getRecentFilters(): Array<string> {
+  const raw = localStorage.getItem('recent_filters');
+  if (!raw) {
+    return [];
+  }
+  try {
+    const data = JSON.parse(raw);
+    if (data && Array.isArray(data.recent_filters)) {
+      return data.recent_filters;
+    }
+  } catch (_err) {
+    localStorage.removeItem('recent_filters');
   }
   return [];
 }
@@ -1011,27 +1069,55 @@ export const FilterControls = (props: {
 
   useEffect(() => {
     localStorage.setItem(
-      "recent_filters",
-      JSON.stringify({"recent_filters": recentFilters})
+      'recent_filters',
+      JSON.stringify({recent_filters: recentFilters}),
     );
-  });
+  }, [recentFilters]);
 
   const {
     loading: filterLoading,
     error: filterError,
     data: filterData,
-    refetch: filterRefetch
+    refetch: filterRefetch,
   } = useQuery(filtersQuery);
+
+  const deleteFilterMutation = gql`
+    mutation DeleteFilter($name: String!) {
+      delete_filter(input: {name: $name}) {
+        clientMutationId
+      }
+    }
+  `;
+  const [deleteFilter, {error: deleteError}] = useMutation(
+    deleteFilterMutation,
+    {
+      onCompleted: filterRefetch,
+    },
+  );
+
+  if (deleteError) {
+    return <Alert type="error" message={deleteError.toString()} />;
+  }
+  if (filterError) {
+    return <Alert type="error" message={filterError.toString()} />;
+  }
 
   const filters = filterLoading
     ? []
-    : filterData.filters.edges.map(edge => {
-        const decoded = JSON.parse(edge.node.json);
-        return {
-          ...edge.node,
-          ...decoded,
-        };
-      });
+    : (filterData?.filters?.edges || []).reduce((acc, edge) => {
+        try {
+          const decoded = JSON.parse(edge.node.json);
+          if (decoded && typeof decoded === 'object') {
+            acc.push({
+              ...edge.node,
+              ...decoded,
+            });
+          }
+        } catch (_err) {
+          // Skip malformed stored filter JSON rather than crashing the UI.
+        }
+        return acc;
+      }, []);
 
   const options = filters
     .filter(filter => {
@@ -1056,44 +1142,25 @@ export const FilterControls = (props: {
       };
     });
 
-  var filterMap = {};
-  filters.forEach(filter => (filterMap[filter.name] = filter));
-
-  const deleteFilterMutation = gql`
-    mutation DeleteFilter($name: String!) {
-      delete_filter(input: {name: $name}) {
-        clientMutationId
-      }
-    }
-  `;
-  const [deleteFilter, {error: deleteError}] = useMutation(
-    deleteFilterMutation,
-    {
-      onCompleted: filterRefetch,
-    },
-  );
-
-  if (deleteError) {
-    return <Alert type="error">{deleteError.toString()}</Alert>;
-  }
-  if (filterError) {
-    return <Alert type="error">{filterError.toString()}</Alert>;
-  }
+  const filterMap = Object.create(null);
+  filters.forEach(filter => {
+    filterMap[filter.name] = filter;
+  });
 
   const onDelete = (): void => {
     deleteFilter({variables: {name: currentFilter.name}});
     setDeleteModalVisible(false);
     setCurrentFilter(emptyFilter);
-    setRecentFilters(recentFilters.filter(item =>
-      item !== currentFilter.name
-    ));
+    setRecentFilters(
+      recentFilters.filter(item => item !== currentFilter.name),
+    );
   };
 
   const updateRecentFilters = (filter: string): void => {
-    if(recentFilters.length > 0) {
+    if (recentFilters.length > 0) {
       let filterArray = recentFilters;
       let index = filterArray.indexOf(filter);
-      if(index === -1) {
+      if (index === -1) {
         let end = filterArray.length >= 5 ? 4 : filterArray.length;
         filterArray = filterArray.slice(0, end);
         setRecentFilters([filter].concat(filterArray));
@@ -1104,13 +1171,19 @@ export const FilterControls = (props: {
   };
 
   const onSelect = (value: string): void => {
+    const selectedFilter = filterMap[value];
+    if (!selectedFilter) {
+      return;
+    }
     setSearch(null);
     updateRecentFilters(value);
-    setCurrentFilter(filterMap[value]);
-    setAppliedFilter(filterMap[value]);
-    props.refetch(filterToVariables(filterMap[value]));
+    setCurrentFilter(selectedFilter);
+    setAppliedFilter(selectedFilter);
+    props.refetch(filterToVariables(selectedFilter));
     setFilterFormVisible(false);
   };
+
+  const exportUrl = getExportFilterUrl(currentFilter?.name);
 
   return (
     <Sider width={300}>
@@ -1170,17 +1243,19 @@ export const FilterControls = (props: {
             Delete
           </Menu.Item>
           <Menu.Item
-            disabled={currentFilter?.name === undefined}
+            disabled={!exportUrl}
             icon={<ExportOutlined />}>
-            {(currentFilter?.name === undefined) ? "Export" :
+            {!exportUrl ? (
+              'Export'
+            ) : (
               <a
-                href={`/export_filter/${currentFilter.name}`}
+                href={exportUrl}
                 download={`${currentFilter.name}.json`}
-                target='_blank'
-                rel='noopener noreferrer'>
+                target="_blank"
+                rel="noopener noreferrer">
                 Export
               </a>
-            }
+            )}
           </Menu.Item>
           <Menu.Item
             onClick={() => setImportModalVisible(true)}
@@ -1192,8 +1267,8 @@ export const FilterControls = (props: {
           key="recents"
           disabled={!(recentFilters.length > 0)}
           icon={<FieldTimeOutlined />} title="Recent filters">
-          { recentFilters.map(name => (
-            <Menu.Item onClick={() => onSelect(name)}>
+          {recentFilters.map(name => (
+            <Menu.Item key={name} onClick={() => onSelect(name)}>
               {name}
             </Menu.Item>
           ))}
