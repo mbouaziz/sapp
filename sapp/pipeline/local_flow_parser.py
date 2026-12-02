@@ -23,7 +23,6 @@ from . import (
 )
 from .base_parser import BaseParser
 
-
 # Rules without a code in rule-codes.json import under this generic code.
 TS_LOCAL_FLOW_WARNING_CODE: int = 20002
 # SAPP reads these markers in leaf kinds as taint transforms.
