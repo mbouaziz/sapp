@@ -58,7 +58,16 @@ function Run(props: $ReadOnly<{run: RunDescription}>): React$Node {
   );
 
   const onDelete = (): void => {
-    deleteRun({variables: {id: props.run.run_id}});
+    Modal.confirm({
+      title: `Delete Run ${props.run.run_id}?`,
+      content: 'This permanently deletes the run and all of its issues.',
+      okText: 'Delete',
+      okType: 'danger',
+      cancelText: 'Cancel',
+      onOk() {
+        return deleteRun({variables: {id: props.run.run_id}});
+      },
+    });
   };
 
   if(deleteError) {
@@ -164,7 +173,9 @@ export default function Runs(props: $ReadOnly<{}>): React$Node {
   }
 
   if (data) {
-    content = data.runs.edges.map(edge => <Run run={edge.node} />);
+    content = (data.runs?.edges || []).map(edge => (
+      <Run key={edge.node.run_id} run={edge.node} />
+    ));
   }
 
   return (

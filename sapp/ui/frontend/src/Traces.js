@@ -55,7 +55,10 @@ function TraceRoot(
     );
   }
 
-  const issue = props.data.issues.edges[0].node;
+  const issue = props.data?.issues?.edges?.[0]?.node;
+  if (!issue) {
+    return null;
+  }
 
   return (
     <>
@@ -106,17 +109,22 @@ function SelectFrame(
     );
   }
 
+  const safeIndex =
+    selectedFrameIndex !== null && selectedFrameIndex < props.frames.length
+      ? selectedFrameIndex
+      : 0;
+  const selectedFrame = props.frames[safeIndex];
+
   const source = (
     <Source
-      path={props.frames[0].filename}
-      location={props.frames[0].callee_location}
-      titos={props.frames[0].titos}
+      path={selectedFrame.filename}
+      location={selectedFrame.callee_location}
+      titos={selectedFrame.titos}
     />
   );
 
   const isPostcondition = props.kind === 'postcondition';
-  const isLeaf =
-    selectedFrameIndex !== null && props.frames[selectedFrameIndex].is_leaf;
+  const isLeaf = selectedFrame.is_leaf;
 
   var select = null;
   if (!isLeaf) {
@@ -140,14 +148,14 @@ function SelectFrame(
     select = (
       <div class="Trace-select">
         <Select
-          defaultValue={selectedFrameIndex}
+          value={safeIndex}
           style={{width: '100%'}}
           onChange={setSelectedFrameIndex}
           suffixIcon={null}
           disabled={props.frames.length < 2}>
           {props.frames.map((frame, index) => {
             return (
-              <Option value={index}>
+              <Option key={frame.frame_id ?? index} value={index}>
                 {icon(frame)}
                 <HumanReadable input={frame.callee} code threshold={30} />{' '}
                 <HumanReadablePort port={frame.callee_port || ''} />
@@ -160,11 +168,11 @@ function SelectFrame(
   }
 
   var next = null;
-  if (selectedFrameIndex !== null && !isLeaf) {
+  if (!isLeaf) {
     next = (
       <LoadFrame
         issue_instance_id={props.issue_instance_id}
-        frame={props.frames[selectedFrameIndex]}
+        frame={selectedFrame}
         kind={props.kind}
       />
     );
@@ -237,7 +245,7 @@ function LoadFrame(
   }
 
   if (error) {
-    return <Alert type="error">{error.toString()}</Alert>;
+    return <Alert type="error" message={error.toString()} />;
   }
 
   return (
@@ -288,7 +296,7 @@ function Expansion(
   if (loading) {
     content = <Skeleton active />;
   } else if (error) {
-    content = <Alert type="error">{error.toString()}</Alert>;
+    content = <Alert type="error" message={error.toString()} />;
   } else {
     content = (
       <SelectFrame
@@ -396,6 +404,8 @@ export function Trace(props: $ReadOnly<{|match: any|}>): React$Node {
         <p>{error.toString()}</p>
       </Modal>
     );
+  } else if (!loading && !issue) {
+    content = <Alert type="warning" message="Issue not found" />;
   } else {
     content = (
       <>
