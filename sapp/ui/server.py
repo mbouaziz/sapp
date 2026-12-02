@@ -62,6 +62,19 @@ def start_server(
     source_directory: str,
     editor_schema: Optional[str],
 ) -> None:
+    # Check SAPP_SERVER_HOST before creating tables, registering routes, or
+    # starting the Werkzeug interactive debugger (keeps --debug restricted to
+    # loopback even when SAPP_SERVER_HOST configures the bind address).
+    bind = (os.environ.get("SAPP_SERVER_HOST") or "localhost").strip()
+    normalized_bind = bind.lower()
+    if normalized_bind.startswith("[") and normalized_bind.endswith("]"):
+        normalized_bind = normalized_bind[1:-1]
+    if debug and normalized_bind not in ("localhost", "127.0.0.1", "::1"):
+        raise ValueError(
+            "--debug enables the Werkzeug interactive debugger and is only "
+            f"allowed on a loopback bind, refusing to start on {bind!r}"
+        )
+
     engine = sqlalchemy.create_engine(
         sqlalchemy.engine.url.URL("sqlite", database=database.dbname),
         echo=False,
@@ -93,12 +106,6 @@ def start_server(
         view_func=ServeExportFilter.as_view("filter_export_view", session=session),
     )
     default_backend_port = int(os.environ.get("SAPP_SERVER_PORT") or 13337)
-    bind = os.environ.get("SAPP_SERVER_HOST") or "localhost"
-    if debug and bind not in ("localhost", "127.0.0.1", "::1"):
-        raise ValueError(
-            "--debug enables the Werkzeug interactive debugger and is only "
-            f"allowed on a loopback bind, refusing to start on {bind!r}"
-        )
     if static_resources:
         application.static_folder = static_resources
     if debug:
