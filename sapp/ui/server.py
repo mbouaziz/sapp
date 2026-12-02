@@ -45,31 +45,58 @@ def bind_host() -> str:
     """Address the server listens on. SAPP_SERVER_HOST overrides the default
     localhost bind for hosted deployments (put auth in front when you do:
     set SAPP_AUTH_TOKEN)."""
-    return os.environ.get("SAPP_SERVER_HOST") or "localhost"
+    host = (os.environ.get("SAPP_SERVER_HOST") or "localhost").strip()
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    return host or "localhost"
 
 
 def _is_loopback(host: str) -> bool:
-    return host in ("localhost", "127.0.0.1", "::1")
+    normalized = host.strip().lower()
+    if normalized.startswith("[") and normalized.endswith("]"):
+        normalized = normalized[1:-1]
+    return normalized in LOCAL_HOSTNAMES
+
+
+def _extract_hostname(host_header: str) -> Optional[str]:
+    """Extract the hostname from an HTTP Host header, or return None if malformed."""
+    if not host_header:
+        return None
+    if host_header.startswith("["):  # IPv6 literal, e.g. [::1]:13337
+        end = host_header.find("]")
+        if end == -1:
+            return None
+        rest = host_header[end + 1 :]
+        if rest and not (
+            rest.startswith(":") and rest[1:].isascii() and rest[1:].isdigit()
+        ):
+            return None
+        return host_header[1:end]
+    if ":" in host_header:
+        name, _, port = host_header.partition(":")
+        if not (port.isascii() and port.isdigit()):
+            return None
+        return name
+    return host_header
 
 
 @application.before_request
 def _enforce_auth_and_host() -> Optional[Response]:
     # Optional bearer auth: when SAPP_AUTH_TOKEN is set, every request must
     # carry it. Comparison is constant-time. Unset means open (previous
-    # behavior, fine for a localhost-only tool).
+    # behavior, fine for a localhost-only tool). In --debug mode, allow CORS
+    # preflight OPTIONS requests through (browsers omit Authorization on
+    # preflight); the Host check below still applies.
     token = os.environ.get("SAPP_AUTH_TOKEN")
-    if token:
+    if token and not (application.debug and request.method == "OPTIONS"):
         authorization = request.headers.get("Authorization", "")
         if not hmac.compare_digest(authorization, "Bearer " + token):
             return Response("Unauthorized", status=401)
     if _is_loopback(bind_host()):
-        host = request.host
-        if host.startswith("["):  # IPv6 literal, e.g. [::1]:13337
-            host = host[1 : host.index("]")]
-        else:
-            host = host.split(":")[0]
-        if host.lower() not in LOCAL_HOSTNAMES:
-            LOG.warning(f"Rejected request with non-local Host header: {request.host}")
+        raw_host = request.headers.get("Host", "")
+        host = _extract_hostname(raw_host)
+        if host is None or host.lower() not in LOCAL_HOSTNAMES:
+            LOG.warning("Rejected request with non-local Host header: %r", raw_host)
             return Response("Bad Host header", status=403)
     return None
 
