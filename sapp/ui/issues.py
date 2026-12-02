@@ -388,13 +388,13 @@ class Instance:
         if filter_instance.callables:
             if not isinstance(filter_instance.callables, List):
                 if filter_instance.callables.get("operation") == "matches":
-                    builder = builder.where_callables_matches(
-                        filter_instance.callables.get("value", [""])[0]
-                    )
+                    values = filter_instance.callables.get("value") or []
+                    if values:
+                        builder = builder.where_callables_matches(values[0])
                 elif filter_instance.callables.get("operation") == "is":
-                    if any(filter_instance.callables.get("value", [])):
+                    if any(filter_instance.callables.get("value") or []):
                         builder = builder.where_callables_is_any_of(
-                            filter_instance.callables.get("value", [""])
+                            filter_instance.callables.get("value") or [""]
                         )
                 else:
                     raise ValueError(
@@ -409,13 +409,13 @@ class Instance:
         if filter_instance.source_names:
             if not isinstance(filter_instance.source_names, list):
                 if filter_instance.source_names.get("operation") == "matches":
-                    builder = builder.where_source_name_matches(
-                        filter_instance.source_names.get("value", [""])[0]
-                    )
+                    values = filter_instance.source_names.get("value") or []
+                    if values:
+                        builder = builder.where_source_name_matches(values[0])
                 elif filter_instance.source_names.get("operation") == "is":
-                    if any(filter_instance.source_names.get("value", [])):
+                    if any(filter_instance.source_names.get("value") or []):
                         builder = builder.where_source_name_is_any_of(
-                            filter_instance.source_names.get("value", [""])
+                            filter_instance.source_names.get("value") or [""]
                         )
                 else:
                     raise ValueError(
@@ -432,13 +432,13 @@ class Instance:
         if filter_instance.source_kinds:
             if not isinstance(filter_instance.source_kinds, list):
                 if filter_instance.source_kinds.get("operation") == "matches":
-                    builder = builder.where_source_kind_matches(
-                        filter_instance.source_kinds.get("value", [""])[0]
-                    )
+                    values = filter_instance.source_kinds.get("value") or []
+                    if values:
+                        builder = builder.where_source_kind_matches(values[0])
                 elif filter_instance.source_kinds.get("operation") == "is":
-                    if any(filter_instance.source_kinds.get("value", [])):
+                    if any(filter_instance.source_kinds.get("value") or []):
                         builder = builder.where_source_kind_is_any_of(
-                            filter_instance.source_kinds.get("value", [""])
+                            filter_instance.source_kinds.get("value") or [""]
                         )
                 else:
                     raise ValueError(
@@ -455,13 +455,13 @@ class Instance:
         if filter_instance.sink_names:
             if not isinstance(filter_instance.sink_names, list):
                 if filter_instance.sink_names.get("operation") == "matches":
-                    builder = builder.where_sink_name_matches(
-                        filter_instance.sink_names.get("value", [""])[0]
-                    )
+                    values = filter_instance.sink_names.get("value") or []
+                    if values:
+                        builder = builder.where_sink_name_matches(values[0])
                 elif filter_instance.sink_names.get("operation") == "is":
-                    if any(filter_instance.sink_names.get("value", [])):
+                    if any(filter_instance.sink_names.get("value") or []):
                         builder = builder.where_sink_name_is_any_of(
-                            filter_instance.sink_names.get("value", [""])
+                            filter_instance.sink_names.get("value") or [""]
                         )
                 else:
                     raise ValueError(
@@ -476,13 +476,13 @@ class Instance:
         if filter_instance.sink_kinds:
             if not isinstance(filter_instance.sink_kinds, list):
                 if filter_instance.sink_kinds.get("operation") == "matches":
-                    builder = builder.where_sink_kind_matches(
-                        filter_instance.sink_kinds.get("value", [""])[0]
-                    )
+                    values = filter_instance.sink_kinds.get("value") or []
+                    if values:
+                        builder = builder.where_sink_kind_matches(values[0])
                 elif filter_instance.sink_kinds.get("operation") == "is":
-                    if any(filter_instance.sink_kinds.get("value", [])):
+                    if any(filter_instance.sink_kinds.get("value") or []):
                         builder = builder.where_sink_kind_is_any_of(
-                            filter_instance.sink_kinds.get("value", [""])
+                            filter_instance.sink_kinds.get("value") or [""]
                         )
                 else:
                     raise ValueError(
@@ -577,6 +577,10 @@ def update_status(session: Session, id: str, status: str) -> None:
         "do_not_care": IssueStatus.do_not_care,
         "uncategorized": IssueStatus.uncategorized,
     }
+    if status not in status_enums:
+        raise ValueError(
+            f"Invalid status {status!r}; expected one of {sorted(status_enums)}"
+        )
     session.execute(
         update(Issue).where(Issue.id == id).values(status=status_enums[status])
     )
