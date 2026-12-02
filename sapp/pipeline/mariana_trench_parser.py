@@ -245,7 +245,7 @@ class Parser(BaseParser):
     def parse_handle(
         self, handle: IO[str]
     ) -> Iterable[Union[sapp.ParseConditionTuple, sapp.ParseIssueTuple]]:
-        for line in handle.readlines():
+        for line in handle:
             if line.startswith("//"):
                 continue
             model = json.loads(line)
