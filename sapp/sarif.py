@@ -6,7 +6,8 @@
 
 import json
 from json import JSONEncoder
-from typing import Dict, List, Set, Tuple, Union
+from typing import Any, Dict, List, Optional, Set, Tuple
+from urllib.parse import quote
 
 from sqlalchemy.orm import Session
 from typing_extensions import TypeAlias
@@ -18,6 +19,7 @@ from .sarif_types import (
     SARIFCodeflowLocationInnerObject,
     SARIFCodeflowLocationObject,
     SARIFCodeflowsObject,
+    SARIFPhyicalLocationObject,
     SARIFRegionObject,
     SARIFResult,
     SARIFSeverityLevel,
@@ -28,21 +30,14 @@ from .ui.issues import IssueQueryResult
 from .ui.trace import TraceFrameQueryResult, TraceKind
 
 # pyrefly: ignore [not-a-type]
-SARIFOutput: TypeAlias = Dict[
-    str,
-    Union[
-        List[
-            Dict[
-                str,
-                Union[
-                    Dict[str, Dict[str, Union[List[Dict[str, str]], str]]],
-                    List[SARIFResult],
-                ],
-            ]
-        ],
-        str,
-    ],
-]
+SARIFOutput: TypeAlias = Dict[str, Any]
+
+
+def _to_sarif_uri(filename: Optional[str]) -> Optional[str]:
+    if not filename:
+        return None
+    normalized = filename.replace("\\", "/")
+    return quote(normalized, safe="/:")
 
 
 class SARIF:
@@ -56,7 +51,7 @@ class SARIF:
             "mariana-trench": (4000, 5000),
             "pysa": (5000, 6000),
         }
-        driver_json = {}
+        driver_json: Dict[str, Any] = {}
         self.tool: str = tool
         if self.tool == "pysa":
             driver_json["name"] = "Pysa"
@@ -74,15 +69,29 @@ class SARIF:
             self._tool_warning_code_ranges[self.tool][0],
             self._tool_warning_code_ranges[self.tool][1],
         )
-        rules_json = []
+        rules_json: List[Dict[str, Any]] = []
         for rule in tool_warning_messages:
-            rules_json.append({"id": str(rule.code), "name": rule.message})
-        # pyrefly: ignore [unsupported-operation]
+            rules_json.append(
+                {
+                    "id": str(rule.code),
+                    "name": rule.message,
+                    "shortDescription": {"text": rule.message},
+                }
+            )
         driver_json["rules"] = rules_json
-        # pyrefly: ignore [bad-assignment]
-        self.driver: Dict[str, Union[str, List[Dict[str, str]]]] = driver_json
+        self.driver: Dict[str, Any] = driver_json
+        sorted_issues = sorted(
+            filtered_issues,
+            key=lambda issue: (
+                issue.code,
+                issue.filename,
+                issue.location.line_no,
+                issue.location.begin_column,
+                int(issue.issue_instance_id),
+            ),
+        )
         self.results: List[SARIFResult] = [
-            self.issue_to_sarif(session, issue) for issue in filtered_issues
+            self.issue_to_sarif(session, issue) for issue in sorted_issues
         ]
 
     def issue_to_sarif(
@@ -91,19 +100,23 @@ class SARIF:
         issue: IssueQueryResult,
         severity_level: str = "warning",
     ) -> SARIFResult:
-        location: SARIFCodeflowLocationInnerObject = {
-            "physicalLocation": {
-                "artifactLocation": {"uri": issue.filename},
-                "region": self.source_location_to_sarif(issue.location),
-            }
-        }
+        physical_location: SARIFPhyicalLocationObject = {}
+        uri = _to_sarif_uri(issue.filename)
+        if uri is not None:
+            physical_location["artifactLocation"] = {"uri": uri}
+        region = self.source_location_to_sarif(issue.location)
+        if region:
+            physical_location["region"] = region
+        location: SARIFCodeflowLocationInnerObject = {}
+        if physical_location:
+            location["physicalLocation"] = physical_location
         result: SARIFResult = {
             "ruleId": str(issue.code),
             "level": str(SARIFSeverityLevel(severity_level)),
             "message": {
                 "text": issue.message,
             },
-            "locations": [location],
+            "locations": [location] if location else [],
             "codeFlows": self.trace_to_sarif(session, issue, output_features=True),
         }
         return result
@@ -149,12 +162,15 @@ class SARIF:
         return [{"threadFlows": [threadflow]}]
 
     def source_location_to_sarif(self, location: SourceLocation) -> SARIFRegionObject:
-        region: SARIFRegionObject = {
-            "startLine": location.line_no,
-            "startColumn": location.begin_column,
-        }
-        if location.end_column:
-            region["endColumn"] = location.end_column + 1
+        region: SARIFRegionObject = {}
+        if location.line_no >= 1:
+            region["startLine"] = location.line_no
+        if location.begin_column >= 1:
+            region["startColumn"] = location.begin_column
+        if location.end_column >= 1:
+            end_col = location.end_column + 1
+            if "startColumn" not in region or end_col >= region["startColumn"]:
+                region["endColumn"] = end_col
         return region
 
     def to_json(self, indent: int = 2) -> str:
@@ -177,34 +193,42 @@ class SARIF:
                 features_str = f"features: {frame_features}"
             if trace_frame.titos and len(trace_frame.titos.split(";")) > 0:
                 titos = f"via {len(trace_frame.titos.split(';'))} propagators"
-        trace_region = {}
-        if trace_frame.callee_location:
-            trace_region = self.source_location_to_sarif(trace_frame.callee_location)
-        return {
-            "location": {
-                "physicalLocation": {
-                    "artifactLocation": {
-                        "uri": trace_frame.filename,
-                        "uriBaseId": "%SRCROOT%",
-                    },
-                    "region": trace_region,
-                },
-                "message": {
-                    "text": (
-                        f"flow from {trace_frame.get_human_readable_caller(self.tool)}"
-                        f"(...{trace_frame.caller_port}...)"
-                        f" -[into]-> {trace_frame.get_human_readable_callee(self.tool)}"
-                        f"(...{trace_frame.callee_port}...)"
-                        f" {titos} {features_str}".strip()
-                    )
-                },
+        location_inner: SARIFCodeflowLocationInnerObject = {
+            "message": {
+                "text": (
+                    f"flow from {trace_frame.get_human_readable_caller(self.tool)}"
+                    f"(...{trace_frame.caller_port}...)"
+                    f" -[into]-> {trace_frame.get_human_readable_callee(self.tool)}"
+                    f"(...{trace_frame.callee_port}...)"
+                    f" {titos} {features_str}".strip()
+                )
             },
+        }
+        uri = _to_sarif_uri(trace_frame.filename)
+        if uri is not None:
+            physical_location: SARIFPhyicalLocationObject = {
+                "artifactLocation": {
+                    "uri": uri,
+                    "uriBaseId": "%SRCROOT%",
+                },
+            }
+            if trace_frame.callee_location:
+                trace_region = self.source_location_to_sarif(
+                    trace_frame.callee_location
+                )
+                if trace_region:
+                    physical_location["region"] = trace_region
+            location_inner["physicalLocation"] = physical_location
+        return {
+            "location": location_inner,
             "nestingLevel": nesting_level,
         }
 
 
 class SARIFEncoder(JSONEncoder):
-    def default(self, o: SARIF) -> SARIFOutput:
+    def default(self, o: Any) -> Any:
+        if not isinstance(o, SARIF):
+            return super().default(o)
         return {
             "version": o.version,
             "$schema": o.schema,
