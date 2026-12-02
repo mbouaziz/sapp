@@ -80,7 +80,7 @@ class Filter:
         if missing_filtering_condition:
             filtering_conditions: List[str] = self._json_filtering_keys()
             raise FilterValidationException(
-                f"Error: The filter must have at least one of the following keys: f{filtering_conditions}"
+                f"Error: The filter must have at least one of the following keys: {filtering_conditions}"
             )
 
     def _json_filtering_keys(self) -> List[str]:
@@ -106,13 +106,13 @@ class Filter:
 
 
 class FilterEncoder(JSONEncoder):
-    def default(
-        self, o: Filter
-    ) -> Dict[str, Union[bool, List[int], List[str], Dict[str, Union[str, List[str]]]]]:
+    def default(self, o: Any) -> Any:
+        if not isinstance(o, Filter):
+            return super().default(o)
         filtering_conditions: Dict[str, Any] = {
             attribute: value
             for attribute, value in o.__dict__.items()
-            if value and value != ["%"]
+            if (isinstance(value, bool) or bool(value)) and value != ["%"]
         }
         filtering_conditions.pop("name", None)
         filtering_conditions.pop("description", None)
@@ -153,6 +153,6 @@ class StoredFilter(Filter):
         output_json: Dict[str, Any] = {
             attribute: value
             for attribute, value in self.__dict__.items()
-            if value and value != ["%"]
+            if (isinstance(value, bool) or bool(value)) and value != ["%"]
         }
         return json.dumps(output_json, indent=4)
