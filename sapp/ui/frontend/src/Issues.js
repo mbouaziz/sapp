@@ -23,10 +23,10 @@ function IssuesList(props: $ReadOnly<{|
   return (
     <>
       {props.issues.map(({ node }) => (
-        <>
+        <React.Fragment key={node.issue_instance_id}>
           <Issue run_id={props.run_id} issue={node} />
           <br />
-        </>
+        </React.Fragment>
       ))}
       <div style={{ textAlign: 'center' }}>
         <Button
@@ -129,6 +129,9 @@ const Issues = (props: $ReadOnly<{ match: any }>): React$Node => {
   const clearAndRefetch = values => {
     setOldData(data);
     setRefetching(true);
+    setMoreData([]);
+    setCursor(null);
+    setCanFetchMore(true);
     refetch(values);
   };
   useEffect(() => {
@@ -147,22 +150,31 @@ const Issues = (props: $ReadOnly<{ match: any }>): React$Node => {
   } else if (loading) {
     content = <IssueSkeleton />;
   } else {
-    const issues = data.issues.edges || [];
+    const issues = data?.issues?.edges || [];
     content = (
       <IssuesList
         run_id={run_id}
         issues={[...issues, ...moreData]}
         onFetchMore={() => {
+          const after = cursor || data?.issues?.pageInfo?.endCursor;
           fetchMore({
             variables: {
-              after: cursor || data.issues.pageInfo.endCursor,
-            }
-          }).then(fetchMoreResult => {
-            const issues = fetchMoreResult.data.issues;
-            setCursor(issues.pageInfo.endCursor);
-            setMoreData([...moreData, ...issues.edges])
-            setCanFetchMore(issues.edges.length === PAGE_SIZE)
-          });
+              after,
+            },
+          })
+            .then(fetchMoreResult => {
+              const nextIssues = fetchMoreResult?.data?.issues;
+              if (!nextIssues) {
+                setCanFetchMore(false);
+                return;
+              }
+              setCursor(nextIssues.pageInfo?.endCursor || null);
+              setMoreData(prev => [...prev, ...(nextIssues.edges || [])]);
+              setCanFetchMore((nextIssues.edges || []).length === PAGE_SIZE);
+            })
+            .catch(() => {
+              setCanFetchMore(false);
+            });
         }}
         canFetchMore={issues.length >= PAGE_SIZE && canFetchMore}
       />
