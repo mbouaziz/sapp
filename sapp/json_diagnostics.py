@@ -28,6 +28,7 @@ import json
 import logging
 import os
 import sys
+import tempfile
 from collections import defaultdict
 from functools import partial
 from multiprocessing import Pool
@@ -45,6 +46,8 @@ logger: logging.Logger = logging.getLogger("sapp")
 
 DEFAULT_LOOKUP_TABLE_PATH = "json_lookup_table.db"
 TABLE_VERSION = 2
+MAX_LOOKUP_TABLE_BYTES = 512 * 1024 * 1024
+_DECOMPRESS_CHUNK_SIZE = 1024 * 1024
 
 
 class JSONDiagnosticsException(Exception):
@@ -153,13 +156,42 @@ class JSONDiagnostics:
 
         return entries
 
-    def _load_lookup_table(self, path: str) -> Optional[LookupTable]:
+    def _load_lookup_table(
+        self, path: str, max_bytes: int = MAX_LOOKUP_TABLE_BYTES
+    ) -> Optional[LookupTable]:
         logger.info(f"Loading lookup table from `{path}`")
 
-        with open(path, "rb") as fh:
-            compressed = fh.read()
-        decompressed = zstandard.decompress(compressed)
-        table = LookupTable.from_json(decompressed.decode("utf8"))
+        chunks: List[bytes] = []
+        total_bytes = 0
+        try:
+            with open(path, "rb") as fh:
+                dctx = zstandard.ZstdDecompressor()
+                with dctx.stream_reader(fh) as reader:
+                    while True:
+                        chunk = reader.read(_DECOMPRESS_CHUNK_SIZE)
+                        if not chunk:
+                            break
+                        total_bytes += len(chunk)
+                        if total_bytes > max_bytes:
+                            raise JSONDiagnosticsException(
+                                path,
+                                f"Decompressed lookup table exceeds {max_bytes} bytes",
+                            )
+                        chunks.append(chunk)
+            decompressed = b"".join(chunks)
+            table = LookupTable.from_json(decompressed.decode("utf8"))
+        except JSONDiagnosticsException:
+            raise
+        except (
+            zstandard.ZstdError,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+            ValueError,
+            TypeError,
+        ) as exc:
+            raise JSONDiagnosticsException(
+                path, f"Failed to load lookup table: {exc}"
+            ) from exc
 
         if table.version != TABLE_VERSION:
             raise JSONDiagnosticsException(
@@ -180,24 +212,37 @@ class JSONDiagnostics:
     def _save_lookup_table(self, path: str, table: LookupTable) -> None:
         logger.info(f"Writing lookup table to `{path}`")
         compressed = zstandard.compress(table.to_json().encode("utf8"))
-        tmp_name = path + ".tmp"
-        with open(tmp_name, "wb") as fh:
-            fh.write(compressed)
-        os.rename(tmp_name, path)
+        target_dir = os.path.dirname(os.path.abspath(path))
+        tmp_name: Optional[str] = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb",
+                dir=target_dir,
+                prefix=".json_lookup_table.",
+                suffix=".tmp",
+                delete=False,
+            ) as fh:
+                tmp_name = fh.name
+                fh.write(compressed)
+                fh.flush()
+            os.replace(tmp_name, path)
+            tmp_name = None
+        finally:
+            if tmp_name is not None and os.path.exists(tmp_name):
+                os.unlink(tmp_name)
 
     def _generate_lookup_table(self) -> LookupTable:
         logger.info("Generating lookup table")
         # pyrefly: ignore
         filenames = list(map(os.path.abspath, self.analysis_output.file_names()))
 
-        table = LookupTable()
+        table = LookupTable(version=TABLE_VERSION, file_index={}, entries={})
 
         next_id = 0
         filename_to_id = {}
 
-        entries = {}
         with Pool(processes=None) as pool:
-            for i, (filename, entries) in enumerate(
+            for i, (filename, file_entries) in enumerate(
                 pool.imap_unordered(partial(_parse_file, self.parser_class), filenames)
             ):
                 if sys.stdout.isatty():
@@ -211,11 +256,10 @@ class JSONDiagnostics:
                     table.file_index[next_id] = filename
                     next_id += 1
                 file_id = filename_to_id[filename]
-                entries = {
-                    c: [(file_id, offset) for offset in offsets]
-                    for c, offsets in entries.items()
-                }
-                table.entries.update(entries)
+                for callable_name, offsets in file_entries.items():
+                    table.entries.setdefault(callable_name, []).extend(
+                        (file_id, offset) for offset in offsets
+                    )
 
         print("")
 
