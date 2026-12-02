@@ -340,7 +340,7 @@ class Parser(BaseParser):
             if not repo_dir:
                 continue
             repo_dir = repo_dir.rstrip("/")
-            if repo_dir != "" and complete_filename.startswith(repo_dir):
+            if repo_dir != "" and complete_filename.startswith(repo_dir + "/"):
                 return complete_filename[len(repo_dir) + 1 :]
 
         raise errors.AIException(
