@@ -5,8 +5,10 @@
 
 
 import os
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
+from urllib.parse import quote
 
 import graphene  # @manual=fbsource//third-party/pypi/graphene-legacy:graphene-legacy
 
@@ -22,6 +24,35 @@ from ..models import DBID, TraceFrame, TraceKind
 from . import filters as filters_module, issues, run, trace, typeahead
 from .issues import Instance, IssueQueryResult, IssueQueryResultType, update_status
 from .trace import TraceFrameQueryResult, TraceFrameQueryResultType
+
+_EDITOR_SCHEMA_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:$")
+_DISALLOWED_EDITOR_SCHEMES = frozenset(
+    {
+        "about:",
+        "blob:",
+        "data:",
+        "file:",
+        "http:",
+        "https:",
+        "javascript:",
+        "ms-msdt:",
+        "search-ms:",
+        "vbscript:",
+    }
+)
+
+
+def _build_editor_link(editor_schema: Optional[str], full_path: Path) -> Optional[str]:
+    if not editor_schema:
+        return None
+    normalized = editor_schema.strip()
+    if (
+        not _EDITOR_SCHEMA_RE.match(normalized)
+        or normalized.lower() in _DISALLOWED_EDITOR_SCHEMES
+    ):
+        return None
+    encoded_path = quote(full_path.as_posix(), safe="/:")
+    return f"{normalized}//file/{encoded_path}"
 
 
 class RunConnection(relay.Connection):
@@ -377,10 +408,7 @@ class Query(graphene.ObjectType):
             raise FileNotFoundError(f"No such file: {path}")
         contents = full_path.read_text()
 
-        editor_link = None
-        editor_schema = info.context.get("editor_schema")
-        if editor_schema is not None:
-            editor_link = f"{editor_schema}//file/{str(full_path)}"
+        editor_link = _build_editor_link(info.context.get("editor_schema"), full_path)
 
         return [File(path=path, contents=contents, editor_link=editor_link)]
 

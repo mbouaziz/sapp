@@ -23,6 +23,39 @@ require('codemirror/mode/clike/clike.js');
 
 const {Text} = Typography;
 
+const ALLOWED_EDITOR_PROTOCOLS = new Set([
+  'atom:',
+  'cursor:',
+  'emacs:',
+  'idea:',
+  'jetbrains:',
+  'mvim:',
+  'nuclide:',
+  'pycharm:',
+  'subl:',
+  'txmt:',
+  'vscode:',
+  'vscode-insiders:',
+  'vscodium:',
+  'windsurf:',
+  'zed:',
+]);
+
+export function getSafeEditorLink(link: ?string): ?string {
+  if (!link) {
+    return null;
+  }
+  try {
+    const parsed = new URL(link);
+    if (!ALLOWED_EDITOR_PROTOCOLS.has(parsed.protocol)) {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
 type Location = $ReadOnly<{
   line: number,
   ch: number,
@@ -263,6 +296,8 @@ function Source(
     }
   }
 
+  const safeEditorLink = getSafeEditorLink(file?.editor_link);
+
   return (
     <>
       <div class="source-menu">
@@ -272,9 +307,11 @@ function Source(
             icon={<EditOutlined />}
             type="text"
             onClick={() => {
-              window.location = file.editor_link;
+              if (safeEditorLink) {
+                window.location.assign(safeEditorLink);
+              }
             }}
-            disabled={loading || error || !Boolean(file.editor_link)}
+            disabled={loading || error || !safeEditorLink}
           />
         </Tooltip>
         <Tooltip title="Reset Scroll" placement="bottom">
