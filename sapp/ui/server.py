@@ -7,8 +7,9 @@
 import hmac
 import logging
 import os
+from pathlib import Path
 from threading import get_ident
-from typing import Optional
+from typing import Any, Optional
 
 import sqlalchemy
 from flask import Flask, request, send_from_directory
@@ -16,7 +17,7 @@ from flask.wrappers import Response
 from flask_cors import CORS
 from flask_graphql import GraphQLView
 from pyre_extensions import none_throws
-from sqlalchemy.orm import scoped_session, Session, sessionmaker
+from sqlalchemy.orm import scoped_session, sessionmaker
 
 from .. import models
 from ..db import DB
@@ -33,7 +34,7 @@ application = Flask(
     __name__, static_folder=os.path.join(os.path.dirname(__file__), "frontend", "build")
 )
 
-session: Optional[Session] = None
+session: Optional[Any] = None
 
 # Host names accepted in the Host header when the server is bound to a
 # loopback address; anything else is rejected to blunt DNS-rebinding attacks
@@ -110,7 +111,6 @@ def _security_headers(response: Response) -> Response:
 @application.teardown_request
 def shutdown_session(exception: Optional[BaseException] = None) -> None:
     if session is not None:
-        # pyre-fixme[16]: `Session` has no attribute `remove`.
         session.remove()
 
 
@@ -119,12 +119,18 @@ def shutdown_session(exception: Optional[BaseException] = None) -> None:
 def serve(path: str) -> Response:
     LOG.info(f"Serving `{path}`...")
     static_folder = none_throws(application.static_folder)
-    if path != "" and os.path.exists(static_folder + "/" + path):
-        LOG.info("Found static resource.")
-        return send_from_directory(static_folder, path)
-    else:
-        LOG.info("Resource not found. Falling back to `index.html`")
-        return send_from_directory(static_folder, "index.html")
+    if path != "":
+        static_root = Path(static_folder).resolve()
+        candidate = (static_root / path).resolve()
+        try:
+            candidate.relative_to(static_root)
+        except ValueError:
+            candidate = None
+        if candidate is not None and candidate.is_file():
+            LOG.info("Found static resource.")
+            return send_from_directory(static_folder, path)
+    LOG.info("Resource not found. Falling back to `index.html`")
+    return send_from_directory(static_folder, "index.html")
 
 
 def start_server(
@@ -134,21 +140,18 @@ def start_server(
     source_directory: str,
     editor_schema: Optional[str],
 ) -> None:
+    global session
     # Check SAPP_SERVER_HOST before creating tables, registering routes, or
     # starting the Werkzeug interactive debugger (keeps --debug restricted to
     # loopback even when SAPP_SERVER_HOST configures the bind address).
-    bind = (os.environ.get("SAPP_SERVER_HOST") or "localhost").strip()
-    normalized_bind = bind.lower()
-    if normalized_bind.startswith("[") and normalized_bind.endswith("]"):
-        normalized_bind = normalized_bind[1:-1]
-    if debug and normalized_bind not in ("localhost", "127.0.0.1", "::1"):
+    host = bind_host()
+    if debug and not _is_loopback(host):
         raise ValueError(
             "--debug enables the Werkzeug interactive debugger and is only "
-            f"allowed on a loopback bind, refusing to start on {bind!r}"
+            f"allowed on a loopback bind, refusing to start on {host!r}"
         )
-
     engine = sqlalchemy.create_engine(
-        sqlalchemy.engine.url.URL("sqlite", database=database.dbname),
+        sqlalchemy.engine.url.URL.create("sqlite", database=database.dbname),
         echo=False,
         poolclass=None,
     )
@@ -182,18 +185,17 @@ def start_server(
         application.static_folder = static_resources
     if debug:
         default_frontend_port = os.environ.get("PORT") or 3000
-        host = os.environ.get("HOST") or "localhost"
+        frontend_host = os.environ.get("HOST") or "localhost"
         CORS(
             application,
             resources={
                 r"/graphql": {
                     "origins": "http://{hostname}:{port}".format(
-                        hostname=host, port=default_frontend_port
+                        hostname=frontend_host, port=default_frontend_port
                     )
                 }
             },
         )
-    host = bind_host()
     LOG.info(
         f"SAPP UI on http://{host}:{default_backend_port} "
         f"(auth: {'token' if os.environ.get('SAPP_AUTH_TOKEN') else 'off'})"
