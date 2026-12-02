@@ -250,13 +250,15 @@ def dbid_resolution_context() -> Generator[None, None, None]:
         DBID.resolve_provisional
     )
     DBID.resolve_provisional = resolve
-    yield
-    # pyrefly: ignore [bad-assignment]
-    DBID.resolve_provisional = old_resolve
-    for dbid, _id, _frozen, is_new in reversed(dbids):
-        dbid._id = _id
-        dbid._frozen = _frozen
-        dbid.is_new = is_new
+    try:
+        yield
+    finally:
+        # pyrefly: ignore [bad-assignment]
+        DBID.resolve_provisional = old_resolve
+        for dbid, _id, _frozen, is_new in reversed(dbids):
+            dbid._id = _id
+            dbid._frozen = _frozen
+            dbid.is_new = is_new
 
 
 class PrepareMixin:
@@ -519,11 +521,14 @@ class PrimaryKeyGeneratorBase:
                 # if we're here, the record has been locked, or there is no record
                 retries = 0
             except exc.OperationalError as ex:
-                # Failed to get exclusive lock on the record, so we retry
+                # Failed to get exclusive lock on the record; roll back the
+                # failed transaction before retrying to avoid PendingRollbackError.
+                session.rollback()
                 retries -= 1
                 # Re-raise the exception if our retries are exhausted
                 if retries == 0:
                     raise ex
+                time.sleep(0.05 * random.random())
         # pyrefly: ignore [bad-return]
         return cls_pk
 
