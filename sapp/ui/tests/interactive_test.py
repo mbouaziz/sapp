@@ -7,9 +7,11 @@
 
 import os
 import sys
+import tempfile
 from datetime import datetime
 from io import StringIO
-from typing import cast, List, Set, Union
+from pathlib import Path
+from typing import cast, List, Optional, Set, Union
 from unittest import TestCase
 from unittest.mock import mock_open, patch
 
@@ -2153,6 +2155,83 @@ else:
             self.interactive.list_source_code()
             self.assertIn("Couldn't open", self.stderr.getvalue())
             self.assertNotIn("file.py", self.stdout.getvalue())
+
+    def _set_list_source_code_frame(self, filename: Optional[str]) -> None:
+        self.interactive.setup()
+        self.interactive.current_issue_instance_id = DBID(1)
+        self.interactive.current_trace_frame_index = 0
+        self.interactive.trace_tuples = [
+            TraceTuple(
+                trace_frame=TraceFrameQueryResult(
+                    id=DBID(0),
+                    caller="",
+                    caller_port="",
+                    callee="callee",
+                    callee_port="",
+                    filename=filename,
+                    callee_location=SourceLocation(1, 1, 5),
+                )
+            )
+        ]
+
+    def testListSourceCodeRefusesOutsideRepository(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            outside = Path(tmp) / "outside"
+            outside.mkdir()
+            secret = outside / "secret.py"
+            secret.write_text("SECRET_CONTENT = 1\n")
+
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            (repo / "sub").mkdir()
+            os.symlink(secret, repo / "escape.py")
+            self.interactive.repository_directory = str(repo)
+
+            for bad_filename in [
+                str(secret),
+                "../outside/secret.py",
+                "sub/../../outside/secret.py",
+                "escape.py",
+                ".",
+            ]:
+                with self.subTest(bad_filename=bad_filename):
+                    self._clear_stdout()
+                    self.stderr = StringIO()
+                    sys.stderr = self.stderr
+                    self._set_list_source_code_frame(bad_filename)
+                    with patch("builtins.open", mock_open()) as mock_file:
+                        self.interactive.list_source_code()
+                        mock_file.assert_not_called()
+                    self.assertIn("Refusing to open", self.stderr.getvalue())
+                    self.assertNotIn("SECRET_CONTENT", self.stdout.getvalue())
+
+    def testListSourceCodeAllowsSymlinkedRepositoryDirectory(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            real_repo = Path(tmp) / "real_repo"
+            real_repo.mkdir()
+            (real_repo / "file.py").write_text("x = 42\n")
+
+            link_repo = Path(tmp) / "link_repo"
+            os.symlink(real_repo, link_repo)
+            self.interactive.repository_directory = str(link_repo)
+
+            self._set_list_source_code_frame("file.py")
+            self._clear_stdout()
+            self.interactive.list_source_code(1)
+            self.assertIn("x = 42", self.stdout.getvalue())
+
+    def testListSourceCodeMissingOrEmptyFilename(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            self.interactive.repository_directory = tmp
+            for empty_filename in [None, ""]:
+                with self.subTest(empty_filename=empty_filename):
+                    self.stderr = StringIO()
+                    sys.stderr = self.stderr
+                    self._set_list_source_code_frame(empty_filename)
+                    with patch("builtins.open", mock_open()) as mock_file:
+                        self.interactive.list_source_code()
+                        mock_file.assert_not_called()
+                    self.assertIn("Couldn't open", self.stderr.getvalue())
 
     def testGroupTraceFrames(self) -> None:
         trace_frames = [
