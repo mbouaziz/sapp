@@ -177,7 +177,7 @@ class PropagateContextToLeafFrames(PipelineStep[TraceGraph, TraceGraph]):
             self.leaf_features_added += 1
 
     def _is_root_port(self, port: str) -> bool:
-        return port == "root" or port.startswith("port:")
+        return port == "root" or port.startswith("root:")
 
     def _add_contextual_features_to_neighbor_frames(
         self, trace_frame: TraceFrame, features: Set[int]
