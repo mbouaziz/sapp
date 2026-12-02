@@ -41,6 +41,27 @@ session: Optional[Any] = None
 # (a malicious web page rebinding its origin to localhost:13337).
 LOCAL_HOSTNAMES = {"localhost", "127.0.0.1", "::1"}
 
+# Allowed Content-Type mimetypes for POST /graphql. Requiring a non-simple
+# Content-Type forces browsers to send a CORS preflight and prevents cross-site
+# form-POST CSRF against GraphQL mutations.
+GRAPHQL_POST_MIMETYPES = frozenset({"application/json", "application/graphql"})
+
+# Compatible with the React/Ant Design v5 + CodeMirror 5 bundle (no inline
+# scripts or eval; style-src 'unsafe-inline' is required by AntD cssinjs and
+# CodeMirror inline positioning; img-src data: is used by CodeMirror drag).
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; "
+    "font-src 'self'; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'; "
+    "form-action 'self'"
+)
+
 
 def bind_host() -> str:
     """Address the server listens on. SAPP_SERVER_HOST overrides the default
@@ -99,12 +120,30 @@ def _enforce_auth_and_host() -> Optional[Response]:
         if host is None or host.lower() not in LOCAL_HOSTNAMES:
             LOG.warning("Rejected request with non-local Host header: %r", raw_host)
             return Response("Bad Host header", status=403)
+    if (
+        request.path == "/graphql"
+        and request.method == "POST"
+        and request.mimetype not in GRAPHQL_POST_MIMETYPES
+    ):
+        LOG.warning(
+            f"Rejected POST /graphql with unsupported Content-Type: {request.mimetype!r}"
+        )
+        return Response("Unsupported Media Type", status=415)
     return None
 
 
 @application.after_request
 def _security_headers(response: Response) -> Response:
     response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    # Skip strict script-src on GraphiQL HTML in debug mode (uses CDN/inline).
+    if not (
+        application.debug
+        and request.path == "/graphql"
+        and response.mimetype == "text/html"
+    ):
+        response.headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
     return response
 
 
