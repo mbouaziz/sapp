@@ -86,7 +86,7 @@ class JSONDiagnosticsTest(TestCase):
         loaded = diag._load_lookup_table(str(table_path))
         self.assertIsNotNone(loaded)
         assert loaded is not None
-        self.assertEqual(loaded.entries, {"pkg.fn": [(0, 12)]})
+        self.assertEqual(loaded.entries, {"pkg.fn": [[0, 12]]})
 
     def test_generate_lookup_table_merges_multi_shard_callables_without_shared_state(
         self,
