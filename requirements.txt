@@ -1,6 +1,6 @@
 click>=8.3.3
 click-log>=0.4.0
-Flask>=2.3.3,
+Flask>=2.3.3
 Flask-Cors>=3.0.10
 Flask-GraphQL>=2.0.1
 google-re2>=1.1
