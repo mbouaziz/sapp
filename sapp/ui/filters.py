@@ -20,12 +20,30 @@ from sqlalchemy.orm import Session
 from .. import models
 from ..context import Context
 from ..db import DB
-from ..filter import FilterRecord, StoredFilter
+from ..filter import FilterRecord, FilterValidationException, StoredFilter
 from ..models import DBID, Run, RunStatus
 from ..sarif import SARIF
 from .issues import Instance
 
 LOG: logging.Logger = logging.getLogger(__name__)
+
+MAX_FILTER_JSON_BYTES = 64 * 1024
+_ALLOWED_FILTER_KEYS = frozenset(
+    {
+        "features",
+        "codes",
+        "paths",
+        "callables",
+        "statuses",
+        "source_names",
+        "source_kinds",
+        "sink_names",
+        "sink_kinds",
+        "traceLengthFromSources",
+        "traceLengthToSinks",
+        "is_new_issue",
+    }
+)
 
 
 class Filter(graphene.ObjectType):
@@ -48,16 +66,36 @@ def all_filters(session: Session) -> List[Filter]:
 
 
 def save_filter(session: Session, filter: Filter) -> None:
+    if not filter.name or not isinstance(filter.name, str):
+        raise FilterValidationException("Filter name must be a non-empty string")
+    # pyre-ignore[6]: graphene too dynamic.
+    raw_json = filter.json
+    if not isinstance(raw_json, str) or not raw_json:
+        raise FilterValidationException("Filter json must be a non-empty JSON object")
+    if len(raw_json.encode("utf-8")) > MAX_FILTER_JSON_BYTES:
+        raise FilterValidationException(
+            f"Filter json exceeds maximum size of {MAX_FILTER_JSON_BYTES} bytes"
+        )
+    try:
+        filter_json = json.loads(raw_json)
+    except json.JSONDecodeError as exc:
+        raise FilterValidationException(f"Invalid filter JSON: {exc}") from exc
+    if not isinstance(filter_json, dict):
+        raise FilterValidationException("Filter json must decode to a JSON object")
+
+    filter_json.pop("name", None)
+    filter_json.pop("description", None)
+    unknown_keys = sorted(set(filter_json.keys()) - _ALLOWED_FILTER_KEYS)
+    if unknown_keys:
+        raise FilterValidationException(
+            f"Unsupported filter keys: {', '.join(unknown_keys)}"
+        )
+
     existing = (
         session.execute(select(FilterRecord).where(FilterRecord.name == filter.name))
         .scalars()
         .first()
     )
-
-    # pyre-ignore[6]: graphene too dynamic.
-    filter_json = json.loads(filter.json)
-    filter_json.pop("name", None)
-    filter_json.pop("description", None)
 
     filter_record = StoredFilter(
         # pyre-ignore[6]: graphene too dynamic.
@@ -190,7 +228,12 @@ class ServeExportFilter(View):
                 .one_or_none()
             )
             if not record:
-                raise FilterNotFound(f"`{filter_name}` does not exist")
+                return Response(
+                    f"Filter `{filter_name}` does not exist",
+                    status=404,
+                    mimetype="text/plain",
+                    headers={"X-Content-Type-Options": "nosniff"},
+                )
             storedfilter_instance = StoredFilter.from_record(record)
             # Serve as JSON, not text/html: the stored filter fields are
             # user-controlled and json.dumps does not escape <, >, &.

@@ -189,15 +189,19 @@ def create_filter_from_query(
         or max_trace_length_to_sources is not None
     ):
         traceLengthFromSources = [
-            min_trace_length_to_sources or 0,
-            max_trace_length_to_sources or 31,
+            min_trace_length_to_sources
+            if min_trace_length_to_sources is not None
+            else 0,
+            max_trace_length_to_sources
+            if max_trace_length_to_sources is not None
+            else 31,
         ]
 
     traceLengthToSinks: Optional[List[int]] = None
     if min_trace_length_to_sinks is not None or max_trace_length_to_sinks is not None:
         traceLengthToSinks = [
-            min_trace_length_to_sinks or 0,
-            max_trace_length_to_sinks or 31,
+            min_trace_length_to_sinks if min_trace_length_to_sinks is not None else 0,
+            max_trace_length_to_sinks if max_trace_length_to_sinks is not None else 31,
         ]
 
     return Filter(
