@@ -1,6 +1,6 @@
 click>=8.3.3  # CVE-2026-7246/GHSA-47fr-3ffg-hgmw fixed in 8.3.3; <8.2 pin made the fix unreachable
 click-log>=0.4.0
-Flask>=2.3.3,
+Flask>=2.3.3
 Flask-Cors>=3.0.10
 Flask-GraphQL>=2.0.1
 graphene<3.0
