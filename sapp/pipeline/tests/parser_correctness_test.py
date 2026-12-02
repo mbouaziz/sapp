@@ -5,11 +5,19 @@
 
 # pyre-strict
 
+import io
 import unittest
+from typing import List
 
 from ... import errors
+from ..mariana_trench_parser import Parser as MarianaTrenchParser
 from ..prophecy_parser import Parser as ProphecyParser
 from ..pysa_taint_parser import Parser as PysaTaintParser
+
+
+class _NoReadlinesStringIO(io.StringIO):
+    def readlines(self, hint: int = -1) -> List[str]:
+        raise AssertionError("parse_handle must stream lines instead of calling readlines()")
 
 
 class ParserCorrectnessTest(unittest.TestCase):
@@ -27,3 +35,8 @@ class ParserCorrectnessTest(unittest.TestCase):
         parser = ProphecyParser(repo_dirs={"/repo"})
         self.assertEqual(parser._extract_filename("/repo/foo.php"), "foo.php")
         self.assertEqual(parser._extract_filename("/repo2/foo.php"), "/repo2/foo.php")
+
+    def test_mariana_trench_parse_handle_streams_lines(self) -> None:
+        parser = MarianaTrenchParser()
+        handle = _NoReadlinesStringIO("// header\n{}\n")
+        self.assertEqual(list(parser.parse_handle(handle)), [])
