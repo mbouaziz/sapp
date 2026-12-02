@@ -9,7 +9,12 @@ from setuptools import find_packages, setup
 
 
 def _requirements():
-    return Path("requirements.txt").read_text()
+    requirements = []
+    for raw_line in Path("requirements.txt").read_text(encoding="utf-8").splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if line:
+            requirements.append(line)
+    return requirements
 
 
 setup(
