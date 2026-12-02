@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import random
+import sqlite3
 import time
 from collections import namedtuple
 from typing import (
@@ -42,6 +43,15 @@ log: logging.Logger = logging.getLogger("sapp")
 
 # Currently matches the value in `bulk_saver.py`
 BATCH_SIZE = 30000
+
+
+def sqlite_max_batch_size(params_per_row: int, default_batch_size: int) -> int:
+    """Return a row batch size whose bound parameter count stays safely within
+    SQLite's default SQLITE_MAX_VARIABLE_NUMBER (32766 on >= 3.32.0, 999 on
+    older builds)."""
+    max_vars = 30000 if sqlite3.sqlite_version_info >= (3, 32, 0) else 900
+    return min(default_batch_size, max(1, max_vars // max(1, params_per_row)))
+
 
 BASE_TABLE_ARGS = (
     {
@@ -317,7 +327,12 @@ class PrepareMixin:
         # Find existing items.
         existing_ids = {}  # map of item_hash -> existing ID
         cls_attrs = [getattr(cls, attr.key) for attr in key_attributes]
-        for fetch_keys in split_every(BATCH_SIZE, keys):
+        batch_size = (
+            sqlite_max_batch_size(len(cls_attrs), BATCH_SIZE)
+            if database.engine.dialect.name == "sqlite"
+            else BATCH_SIZE
+        )
+        for fetch_keys in split_every(batch_size, keys):
             with database.make_session() as session:
                 existing_items = session.execute(
                     # pyre-fixme[16]: `PrepareMixin` has no attribute `id`.
