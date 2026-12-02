@@ -380,15 +380,15 @@ class Query(graphene.ObjectType):
         session = info.context["session"]
         return typeahead.all_source_names(session)
 
-    def resolve_source_kinds(self, info: ResolveInfo) -> List[typeahead.SourceName]:
+    def resolve_source_kinds(self, info: ResolveInfo) -> List[typeahead.SourceKind]:
         session = info.context["session"]
         return typeahead.all_source_kinds(session)
 
-    def resolve_sink_names(self, info: ResolveInfo) -> List[typeahead.SourceName]:
+    def resolve_sink_names(self, info: ResolveInfo) -> List[typeahead.SinkName]:
         session = info.context["session"]
         return typeahead.all_sink_names(session)
 
-    def resolve_sink_kinds(self, info: ResolveInfo) -> List[typeahead.SourceName]:
+    def resolve_sink_kinds(self, info: ResolveInfo) -> List[typeahead.SinkKind]:
         session = info.context["session"]
         return typeahead.all_sink_kinds(session)
 
