@@ -16,7 +16,12 @@ import Traces from './Traces';
 import Runs from './Runs';
 import * as serviceWorker from './serviceWorker';
 import {Route, BrowserRouter as Router} from 'react-router-dom';
-import {ApolloClient, InMemoryCache, ApolloProvider} from '@apollo/client';
+import {
+  ApolloClient,
+  ApolloProvider,
+  InMemoryCache,
+  createHttpLink,
+} from '@apollo/client';
 import {FireFilled} from '@ant-design/icons';
 import {useQuery, gql} from '@apollo/client';
 import {Card, Modal, Typography} from 'antd';
@@ -25,14 +30,43 @@ import {LoadingOutlined} from '@ant-design/icons';
 const {Header, Content, Footer} = Layout;
 const {Text} = Typography;
 
-let uri = '/graphql';
-if (process.env.NODE_ENV === "development") {
-  let port = process.env.REACT_APP_SAPP_SERVER_PORT ?? '13337';
-  uri = `http://localhost:${port}/graphql`;
-  console.log("Using local server at", uri);
+export function selectLatestRunId(
+  edges: ?$ReadOnlyArray<{node?: {run_id?: string | number}}>,
+): number {
+  let latest = -1;
+  (edges || []).forEach(edge => {
+    const parsed = Number(edge?.node?.run_id);
+    if (Number.isFinite(parsed) && parsed > latest) {
+      latest = parsed;
+    }
+  });
+  return latest;
+}
+
+export function getBasePath(): string {
+  return process.env.PUBLIC_URL || '';
+}
+
+export function getGraphqlUri(): string {
+  if (process.env.NODE_ENV === 'development') {
+    const port = process.env.REACT_APP_SAPP_SERVER_PORT ?? '13337';
+    return `http://localhost:${port}/graphql`;
+  }
+  return `${getBasePath()}/graphql`;
+}
+
+const uri = getGraphqlUri();
+if (process.env.NODE_ENV === 'development') {
+  console.log('Using local server at', uri);
 }
 const client = new ApolloClient({
-  uri: uri,
+  link: createHttpLink({
+    uri,
+    credentials: 'same-origin',
+    headers: {
+      'X-Requested-With': 'XMLHttpRequest',
+    },
+  }),
   cache: new InMemoryCache(),
 });
 
@@ -52,19 +86,15 @@ function IssuesForLatestRun(): React$Node {
 
   const {loading, error} = useQuery(RunsQuery, {
     onCompleted: data => {
-      var run_id = -1;
-      data.runs.edges.forEach(edge => {
-        if (edge.node.run_id > run_id) {
-          run_id = edge.node.run_id;
-        }
-      });
+      const run_id = selectLatestRunId(data?.runs?.edges);
       if (run_id === -1) {
         Modal.error({
           title: 'Unable to load run data',
           content: 'No completed run found',
         });
+        return;
       }
-      window.location = `/run/${run_id}`;
+      window.location.assign(`${getBasePath()}/run/${run_id}`);
     },
   });
 
@@ -91,16 +121,16 @@ function IssuesForLatestRun(): React$Node {
 
 const routing = (
   <ApolloProvider client={client}>
-    <Router>
+    <Router basename={getBasePath()}>
       <Layout>
-        <Header class="header">
-          <div class="logo">
+        <Header className="header">
+          <div className="logo">
             <FireFilled style={{marginRight: '.2em'}} />
             SAPP
           </div>
         </Header>
         <Content>
-          <div class="main">
+          <div className="main">
             <Route exact path="/" component={IssuesForLatestRun} />
             <Route exact path="/runs/" component={Runs} />
             <Route exact path="/run/:run_id/" component={Issues} />
@@ -117,6 +147,9 @@ const routing = (
   </ApolloProvider>
 );
 
-ReactDOM.render(routing, document.getElementById('root'));
+const rootElement = document.getElementById('root');
+if (rootElement) {
+  ReactDOM.render(routing, rootElement);
+}
 
 serviceWorker.unregister();

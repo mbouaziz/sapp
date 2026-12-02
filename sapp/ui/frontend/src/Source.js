@@ -8,7 +8,7 @@
  * @flow
  */
 
-import React from 'react';
+import React, {useRef} from 'react';
 import {Alert, Button, Tooltip, Typography} from 'antd';
 import {EditOutlined, SelectOutlined, LoadingOutlined} from '@ant-design/icons';
 import {useQuery, gql} from '@apollo/client';
@@ -45,13 +45,19 @@ const modes = {
   scala: "text/x-scala",
 }
 
-function adjustRange(range: Range, lines: $ReadOnlyArray<string>): Range {
+export function adjustRange(
+  range: Range,
+  lines: $ReadOnlyArray<string>,
+): Range {
   // TODO(T78595608): workaround for inaccurate Pysa locations with leading and
   // trailing whitespaces.
 
   // Assuming all ranges are single line.
+  if (range.from.line < 0 || range.from.line >= lines.length) {
+    return range;
+  }
   const source = lines[range.from.line].slice(range.from.ch, range.to.ch);
-  const leadingWhitespace = source.search(/\S/);
+  const leadingWhitespace = Math.max(0, source.search(/\S/));
   const trailingWhitespace = source.length - source.trimEnd().length;
   return {
     from: {
@@ -60,12 +66,12 @@ function adjustRange(range: Range, lines: $ReadOnlyArray<string>): Range {
     },
     to: {
       line: range.to.line,
-      ch: range.to.ch - trailingWhitespace,
+      ch: Math.max(range.from.ch + leadingWhitespace, range.to.ch - trailingWhitespace),
     },
   };
 }
 
-function parseRanges(
+export function parseRanges(
   input: ?string,
   lines: $ReadOnlyArray<string>,
 ): Array<Range> {
@@ -73,31 +79,37 @@ function parseRanges(
     return [];
   }
 
-  return input.split(';').map(input => {
-    const numbers = input.split('|').map(i => parseInt(i));
-    if (numbers.length !== 3) {
-      throw new Error(`Invalid Location: ${input}`);
-    }
-    const line = numbers[0] - 1;
-    var begin = numbers[1];
-    var end = numbers[2];
-    if (end < begin) {
-      // TODO(T78595608): remove temporary workaround for Pysa inverting locations.
-      [begin, end] = [end, begin];
-    }
-    // If the highlight is empty and the line is in range, then highlight the whole line
-    if (begin === end && end === 1 && line >= 0 && line < lines.length) {
-      end = lines[line].length;
-    }
+  return input
+    .split(';')
+    .map(segment => {
+      const numbers = segment.split('|').map(i => parseInt(i, 10));
+      if (numbers.length !== 3 || numbers.some(n => Number.isNaN(n))) {
+        return null;
+      }
+      const line = numbers[0] - 1;
+      if (line < 0 || line >= lines.length) {
+        return null;
+      }
+      var begin = numbers[1];
+      var end = numbers[2];
+      if (end < begin) {
+        // TODO(T78595608): remove temporary workaround for Pysa inverting locations.
+        [begin, end] = [end, begin];
+      }
+      // If the highlight is empty and the line is in range, then highlight the whole line
+      if (begin === end && end === 1) {
+        end = lines[line].length;
+      }
 
-    return adjustRange(
-      {
-        from: {line, ch: begin - 1},
-        to: {line, ch: end},
-      },
-      lines,
-    );
-  });
+      return adjustRange(
+        {
+          from: {line, ch: Math.max(0, begin - 1)},
+          to: {line, ch: Math.max(0, end)},
+        },
+        lines,
+      );
+    })
+    .filter(Boolean);
 }
 
 type Layout = $ReadOnly<{
@@ -107,7 +119,7 @@ type Layout = $ReadOnly<{
 
 const linesPerFold = 4;
 
-function computeLayout(
+export function computeLayout(
   ranges: Array<Range>,
   lines: $ReadOnlyArray<string>,
 ): Layout {
@@ -131,20 +143,27 @@ function computeLayout(
     if (distance > foldingThreshold) {
       const startLine = ranges[index].from.line + padding;
       const endLine = startLine + foldSize;
-      folds.push({
-        line: startLine,
-        range: {
-          from: {
-            line: startLine,
-            ch: lines[startLine].length,
+      if (
+        startLine >= 0 &&
+        startLine < lines.length &&
+        endLine >= 0 &&
+        endLine < lines.length
+      ) {
+        folds.push({
+          line: startLine,
+          range: {
+            from: {
+              line: startLine,
+              ch: lines[startLine].length,
+            },
+            to: {
+              line: endLine,
+              ch: lines[endLine].length,
+            },
           },
-          to: {
-            line: endLine,
-            ch: lines[endLine].length,
-          },
-        },
-      });
-      totalLines = totalLines - foldSize + linesPerFold;
+        });
+        totalLines = totalLines - foldSize + linesPerFold;
+      }
     }
   }
 
@@ -168,11 +187,12 @@ function Source(
   props: $ReadOnly<{|path: string, location: string, titos?: string|}>,
 ): React$Node {
   var line = null;
+  const editorRef = useRef(null);
 
   const {loading, error, data} = useQuery(SourceQuery, {
     variables: {path: props.path},
   });
-  const file = data?.file?.edges[0]?.node;
+  const file = data?.file?.edges?.[0]?.node;
 
   var content = <div />;
   if (error) {
@@ -191,17 +211,20 @@ function Source(
         </Text>
       </div>
     );
+  } else if (!file || typeof file.contents !== 'string') {
+    content = <Alert message={`No file found for ${props.path}`} type="info" />;
   } else {
     const source = file.contents;
     const lines = source.split('\n');
+    const parsedLocation = parseRanges(props.location, lines);
+    const range = parsedLocation[0];
     // Potential mismatch between line numbers in bytecode and source in MT issues
     // can break the frontend, display the error message in that scenario
-    if (lines.length < props.location.split('|')[0]) {
+    if (!range) {
       content = (
         <Alert message={`${props.path} cannot be displayed because of mismatch in line numbers in the source code and the issue. This could be caused by inaccuracies in decompiled bytecode (if viewing Mariana Trench results) or by viewing a file which has been edited after it was processed by your static analyzer.`} type="info" />
       );
     } else {
-      const range = parseRanges(props.location, lines)[0];
       line = range.from.line;
       const titos = parseRanges(props.titos, lines);
       const fileExtension = props.path.split('.').pop();
@@ -213,26 +236,22 @@ function Source(
 
       const layout = computeLayout(ranges, lines);
 
-      // React codemirror is horribly broken so store a reference to underlying
-      // JS implementation.
-      var editor = null;
-
       content = (
         <CodeMirror
           value={source}
           options={{lineNumbers: true, readOnly: 'true', mode}}
           editorDidMount={nativeEditor => {
-            editor = nativeEditor;
+            editorRef.current = nativeEditor;
 
-            editor.markText(range.from, range.to, {
+            nativeEditor.markText(range.from, range.to, {
               className: 'Source-selection',
               attributes: {
                 title: Documentation.source.toNextFrame,
               },
             });
 
-            titos.forEach(range => {
-              nativeEditor.markText(range.from, range.to, {
+            titos.forEach(titoRange => {
+              nativeEditor.markText(titoRange.from, titoRange.to, {
                 className: 'Source-tito',
                 attributes: {
                   title: Documentation.source.tito,
@@ -247,13 +266,13 @@ function Source(
                   fold.line} lines. Click to expand...`,
               });
             });
-            const textHeight = editor.defaultTextHeight();
-            editor.setSize(null, layout.totalLines * textHeight);
-            const offset = editor.heightAtLine(
+            const textHeight = nativeEditor.defaultTextHeight();
+            nativeEditor.setSize(null, layout.totalLines * textHeight);
+            const offset = nativeEditor.heightAtLine(
               ranges[ranges.length - 1].from.line - layout.totalLines + 2,
               'local',
             );
-            editor.scrollTo(
+            nativeEditor.scrollTo(
               0,
               offset - (linesPerFold + 2) * layout.folds.length * textHeight,
             );
@@ -274,7 +293,7 @@ function Source(
             onClick={() => {
               window.location = file.editor_link;
             }}
-            disabled={loading || error || !Boolean(file.editor_link)}
+            disabled={loading || error || !Boolean(file?.editor_link)}
           />
         </Tooltip>
         <Tooltip title="Reset Scroll" placement="bottom">
@@ -283,7 +302,8 @@ function Source(
             icon={<SelectOutlined />}
             type="text"
             onClick={() =>
-              editor && editor.scrollIntoView({line: line || 0, ch: 0})
+              editorRef.current &&
+              editorRef.current.scrollIntoView({line: line || 0, ch: 0})
             }
             disabled={loading || error}
           />
