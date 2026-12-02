@@ -338,7 +338,7 @@ class Query(graphene.ObjectType):
 
     def resolve_next_trace_frames(
         self, info: ResolveInfo, issue_instance_id: int, frame_id: int, kind: str
-    ) -> List[Tuple[TraceFrameQueryResult, Set[str]]]:
+    ) -> List[TraceFrameQueryResult]:
         session = info.context.get("session")
 
         trace_kind = TraceKind.create_from_string(kind)
@@ -353,12 +353,16 @@ class Query(graphene.ObjectType):
         if trace_frame is None:
             raise ValueError(f"`{frame_id}` is not a valid trace frame id")
 
-        return trace.next_frames(
-            session,
-            trace_frame,
-            leaf_kinds,
-            visited_ids=set(),
-        )
+        return [
+            frame
+            for frame, _ in trace.next_frames(
+                session,
+                trace_frame,
+                leaf_kinds,
+                visited_ids=set(),
+                run_id=trace_frame.run_id,
+            )
+        ]
 
     def resolve_codes(self, info: ResolveInfo) -> List[typeahead.Code]:
         session = info.context["session"]
