@@ -10,9 +10,14 @@
 set -e
 set -x
 
+if [ "${PUBLISH_TO_PYPI:-}" != "yes" ]; then
+  echo "Refusing to publish: set PUBLISH_TO_PYPI=yes to confirm upload to PyPI." >&2
+  exit 1
+fi
+
 cd "$(dirname "$0")/.." || exit 1
 
-(cd sapp/ui/frontend && npm install && npm run build)
+(cd sapp/ui/frontend && npm ci && npm run build)
 
 rm -rf dist
 pip install -U pip setuptools wheel twine
