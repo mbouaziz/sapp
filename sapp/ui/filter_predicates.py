@@ -6,10 +6,10 @@
 
 from __future__ import annotations
 
-import re
 from abc import ABC, abstractmethod
-from typing import Generic, List, Optional, Pattern, Sequence, Set, TypeVar, Union
+from typing import Any, Generic, List, Optional, Sequence, Set, TypeVar, Union
 
+import re2
 from sqlalchemy import Column
 from sqlalchemy.orm.query import Query
 from sqlalchemy.sql.expression import or_
@@ -99,8 +99,29 @@ class HasAll(IssuePredicate):
 
 
 class Matches(IssuePredicate):
+    # Mitigations for CWE-1333 (ReDoS): the pattern comes from the GraphQL
+    # `matches` filter fields. Use RE2 for guaranteed linear-time matching in
+    # any thread (including Flask worker threads) and cap the pattern length.
+    MAX_REGEX_LENGTH = 512
+
     def __init__(self, regex: str, parameter_name: str) -> None:
-        self._regex: Pattern[str] = re.compile(regex)
+        if len(regex) > self.MAX_REGEX_LENGTH:
+            raise ValueError(
+                f"regex for {parameter_name} exceeds the {self.MAX_REGEX_LENGTH} "
+                "character limit"
+            )
+        options = re2.Options()
+        options.log_errors = False
+        options.never_capture = True
+        try:
+            self._regex: Any = re2.compile(regex, options=options)
+        except re2.error as exc:
+            detail = (
+                exc.args[0].decode("utf-8", errors="replace")
+                if exc.args and isinstance(exc.args[0], bytes)
+                else str(exc)
+            )
+            raise ValueError(f"invalid regex for {parameter_name}: {detail}") from exc
         self._parameter_name = parameter_name
 
     def attribute_set(self, issue: IssueQueryResult) -> Set[str]:
