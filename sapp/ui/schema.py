@@ -7,7 +7,7 @@
 import os
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Dict, List, Optional, Union
 from urllib.parse import quote
 
 import graphene  # @manual=fbsource//third-party/pypi/graphene-legacy:graphene-legacy
