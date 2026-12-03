@@ -9,7 +9,7 @@ import json
 import os
 from dataclasses import dataclass
 from glob import glob
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, IO, Iterable, List, Literal, Optional, Set
 
 from .sharded_files import ShardedFile
@@ -275,13 +275,9 @@ class AnalysisOutput:
             # Ingore all other fallbacks below
             pass
         elif "filename_glob" in metadata:
-            filename_glob = metadata["filename_glob"]
-            if not filename_glob:
-                raise AnalysisOutputError(
-                    f"Empty 'filename_glob' not allowed. In {METADATA_GLOB}, "
-                    "Use either 'filename_spec' or specify something in "
-                    "'filename_glob'."
-                )
+            # The bundle's metadata.json is produced by the analysis job,
+            # possibly on another host: keep the glob inside the bundle.
+            filename_glob = _validate_filename_glob(metadata["filename_glob"])
         else:
             # Legacy
             filename_specs = [
@@ -360,9 +356,15 @@ class AnalysisOutput:
         if filename_glob is not None:
             directory = self.directory
             assert directory is not None
+            root = Path(directory).resolve()
             # str() cast to convert the returned Path to string for a
             # consistent return type.
             for path in Path(directory).glob(filename_glob):
+                try:
+                    path.resolve().relative_to(root)
+                except (ValueError, OSError, RuntimeError):
+                    # glob pattern escaped the bundle directory
+                    continue
                 yield str(path)
 
     @classmethod
@@ -371,6 +373,31 @@ class AnalysisOutput:
 
     def has_sharded(self) -> bool:
         return any(self._is_sharded(spec) for spec in self.filename_specs)
+
+
+def _validate_filename_glob(filename_glob: object) -> str:
+    if not filename_glob:
+        raise AnalysisOutputError(
+            f"Empty 'filename_glob' not allowed. In {METADATA_GLOB}, "
+            "Use either 'filename_spec' or specify something in "
+            "'filename_glob'."
+        )
+    if not isinstance(filename_glob, str):
+        raise AnalysisOutputError(
+            f"'filename_glob' must be a string: {filename_glob!r}"
+        )
+    normalized = filename_glob.replace("\\", "/")
+    if (
+        os.path.isabs(filename_glob)
+        or normalized.startswith("/")
+        or bool(PureWindowsPath(filename_glob).drive)
+        or any(part == ".." for part in normalized.split("/"))
+    ):
+        raise AnalysisOutputError(
+            f"'filename_glob' must be relative to the bundle directory "
+            f"and may not contain '..' segments: {filename_glob!r}"
+        )
+    return filename_glob
 
 
 def _get_remapped_filename(
