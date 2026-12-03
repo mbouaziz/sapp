@@ -386,12 +386,15 @@ def _validate_filename_glob(filename_glob: object) -> str:
         raise AnalysisOutputError(
             f"'filename_glob' must be a string: {filename_glob!r}"
         )
-    normalized = filename_glob.replace("\\", "/")
+    path = Path(filename_glob)
+    windows_path = PureWindowsPath(filename_glob)
     if (
-        os.path.isabs(filename_glob)
-        or normalized.startswith("/")
-        or bool(PureWindowsPath(filename_glob).drive)
-        or any(part == ".." for part in normalized.split("/"))
+        path.is_absolute()
+        or windows_path.is_absolute()
+        or bool(windows_path.drive)
+        or bool(windows_path.root)
+        or ".." in path.parts
+        or ".." in windows_path.parts
     ):
         raise AnalysisOutputError(
             f"'filename_glob' must be relative to the bundle directory "
