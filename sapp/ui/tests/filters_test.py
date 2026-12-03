@@ -11,7 +11,7 @@ from flask import Flask
 from ...db import DB, DBType
 from ...filter import StoredFilter
 from ...models import create as create_models
-from ..filters import FilterNotFound, ServeExportFilter
+from ..filters import ServeExportFilter
 
 
 class ServeExportFilterTest(TestCase):
@@ -50,8 +50,10 @@ class ServeExportFilterTest(TestCase):
             self.assertEqual(parsed["paths"], [xss_payload])
             self.assertEqual(parsed["codes"], [5005])
 
-    def test_export_filter_missing_raises(self) -> None:
+    def test_export_filter_missing_returns_404(self) -> None:
         with self.db.make_session() as session:
             view = ServeExportFilter(session=session)
-            with self.assertRaises(FilterNotFound):
-                view.dispatch_request(filter_name="does-not-exist")
+            response = view.dispatch_request(filter_name="does-not-exist")
+            self.assertEqual(response.status_code, 404)
+            self.assertEqual(response.mimetype, "text/plain")
+            self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
