@@ -13,6 +13,7 @@ import os
 import sys
 from collections import defaultdict
 from collections.abc import Callable
+from pathlib import Path
 from typing import (
     Any,
     DefaultDict,
@@ -1114,9 +1115,28 @@ json CALLABLE        show the original json output for the matching callable
             self.current_trace_frame_index
         ].trace_frame
 
-        filename = os.path.join(
-            self.repository_directory, current_trace_frame.filename or "<undefined>"
-        )
+        if not current_trace_frame.filename:
+            self.warning(
+                f"Couldn't open "
+                f"{os.path.join(self.repository_directory, '<undefined>')}."
+            )
+            return
+
+        filename = os.path.join(self.repository_directory, current_trace_frame.filename)
+        # The filename comes from the analyzed report (via the database), so
+        # it can be absolute or contain '..': only open files inside the
+        # repository directory.
+        try:
+            repository_root = Path(self.repository_directory).resolve()
+            resolved_path = Path(filename).resolve()
+            if resolved_path == repository_root:
+                raise ValueError("path resolves to repository root")
+            resolved_path.relative_to(repository_root)
+        except (ValueError, OSError, RuntimeError):
+            self.warning(
+                f"Refusing to open {filename}: outside the repository directory"
+            )
+            return
         file_lines: List[str] = []
 
         try:
